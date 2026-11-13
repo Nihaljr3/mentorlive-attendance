@@ -12,7 +12,45 @@ export type AttendanceStatus =
   | 'Late'
   | 'Absent'
   | 'Leave'
-  | 'Incomplete';
+  | 'Incomplete'
+  | 'Half Day';
+
+export type AttendanceDbStatus = 'present' | 'late' | 'incomplete' | 'half_day';
+
+export type RegularizationType = 'late_check_in' | 'early_departure';
+
+export type RegularizationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface RegularizationRequest {
+  id: string;
+  attendance_id: string;
+  user_id: string;
+  regularization_type: RegularizationType;
+  reason: string;
+  proposed_checkout_at: string | null;
+  status: RegularizationStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  created_at: string;
+  updated_at: string;
+  employee_name?: string;
+  employee_code?: string;
+  reviewer_name?: string;
+}
+
+export interface AttendanceRecordRow {
+  id: string;
+  user_id: string;
+  attendance_date: string;
+  check_in_at: string | null;
+  check_out_at: string | null;
+  status: AttendanceDbStatus;
+  check_in_ip: string | null;
+  check_out_ip: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 export type AccountStatus = 'Active' | 'Inactive' | 'On Leave';
 
@@ -54,6 +92,7 @@ export interface TodayAttendanceRecord {
 export interface EmployeeHistoryRecord {
   id: string;
   employeeId: string;
+  attendanceDate?: string;
   date: string;
   dayLabel: string;
   checkIn: string | null;
@@ -120,6 +159,13 @@ export interface AttendanceSettings {
   allowedOfficeIp: string;
   autoRemindMissedCheckOut: boolean;
   emailNotifications: boolean;
+  // Policy 2.0 configuration
+  policyEffectiveDate: string; // 'YYYY-MM-DD' - attendance strictly prior to this date uses legacy rules
+  earliestCheckIn: string;
+  normalCheckInDeadline: string;
+  requiredElapsedHours: number;
+  lunchDurationMinutes: number;
+  halfDayPolicy: 'deduct_half_day' | 'flag_only';
 }
 
 export interface ToastItem {

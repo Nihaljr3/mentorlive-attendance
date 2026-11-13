@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { AuthError } from '@supabase/supabase-js';
 import {
   AlertCircle,
@@ -8,31 +8,72 @@ import {
   BadgeCheck,
   ArrowRight,
   ShieldCheck,
-  Users,
   CheckCircle2,
   Building2,
-  Info,
   KeyRound,
   Loader2,
   Mail,
   X,
 } from 'lucide-react';
-import type { UserRole } from '../types/attendance';
-import { OFFICE_CONFIG, SINGLE_ADMIN } from '../data/mockData';
+import { OFFICE_CONFIG } from '../data/mockData';
 import { getIstDateParts } from '../utils/attendanceUtils';
 import { supabase } from '../utils/supabase';
 import { BrandLogo } from '../components/ui/BrandLogo';
 import { Modal } from '../components/ui/Modal';
 
-const RECOVERY_REDIRECT_URL = 'http://localhost:5173';
 const MIN_PASSWORD_LENGTH = 8;
+const RECOVERY_SESSION_STORAGE_KEY = 'mentorlive_password_recovery';
+
+function hasRecoveryStorageFlag(): boolean {
+  try {
+    return window.sessionStorage.getItem(RECOVERY_SESSION_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function clearRecoveryStorageFlag(): void {
+  try {
+    window.sessionStorage.removeItem(RECOVERY_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+}
+
+export interface LoginVerificationResult {
+  ok: boolean;
+  error?: string;
+}
+
+interface LoginEmployeeResponse {
+  success?: boolean;
+  session?: {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    token_type?: string;
+  };
+  user?: {
+    id?: string;
+    employee_code?: string;
+    full_name?: string;
+    email?: string;
+    role?: string;
+    department?: string;
+    job_title?: string;
+  };
+  error?: string;
+  message?: string;
+}
 
 interface LoginPageProps {
-  onLogin: (role: UserRole, employeeId: string) => void;
+  onAuthenticated: () => Promise<LoginVerificationResult>;
   onNotify: (title: string, description?: string) => void;
+  authError?: string | null;
   isRecoveryMode?: boolean;
   recoveryError?: string | null;
   passwordResetNotice?: string | null;
+  onClearAuthError?: () => void;
   onClearRecoveryError?: () => void;
   onClearPasswordResetNotice?: () => void;
   onRecoveryComplete?: () => void;
@@ -73,22 +114,56 @@ function isRecoverySessionInvalidError(error: AuthError): boolean {
   );
 }
 
+async function extractFunctionErrorMessage(
+  error: unknown,
+  fallbackMessage: string
+): Promise<string> {
+  if (error && typeof error === 'object') {
+    const maybeContext = (error as { context?: unknown }).context;
+    if (maybeContext instanceof Response) {
+      try {
+        const cloned = maybeContext.clone();
+        const body = (await cloned.json()) as {
+          error?: unknown;
+          message?: unknown;
+        };
+        if (typeof body.error === 'string' && body.error.trim()) {
+          return body.error;
+        }
+        if (typeof body.message === 'string' && body.message.trim()) {
+          return body.message;
+        }
+      } catch {
+        // Response body was not JSON; fall back to error.message
+      }
+    }
+    const maybeMessage = (error as { message?: unknown }).message;
+    if (typeof maybeMessage === 'string' && maybeMessage.trim()) {
+      return maybeMessage;
+    }
+  }
+  return fallbackMessage;
+}
+
 export const LoginPage: React.FC<LoginPageProps> = ({
-  onLogin,
+  onAuthenticated,
   onNotify,
+  authError = null,
   isRecoveryMode = false,
   recoveryError = null,
   passwordResetNotice = null,
+  onClearAuthError,
   onClearRecoveryError,
   onClearPasswordResetNotice,
   onRecoveryComplete,
   onCancelRecovery,
 }) => {
   const [currentYear] = useState(() => getIstDateParts(new Date()).year);
-  const [selectedRole, setSelectedRole] = useState<UserRole>('employee');
-  const [employeeId, setEmployeeId] = useState('ML-1001');
+  const [employeeCode, setEmployeeCode] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
@@ -105,10 +180,60 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [recoverySessionExpired, setRecoverySessionExpired] = useState(false);
 
-  const handleRolePick = (role: UserRole) => {
-    setSelectedRole(role);
-    setEmployeeId(role === 'admin' ? SINGLE_ADMIN.id : 'ML-1001');
-  };
+  useEffect(() => {
+    if (!isRecoveryMode) return;
+
+    let cancelled = false;
+
+    const validateRecoverySession = async () => {
+      try {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (cancelled) return;
+
+        if (sessionError || !sessionData.session) {
+          clearRecoveryStorageFlag();
+          await supabase.auth.signOut({ scope: 'local' });
+          if (cancelled) return;
+          setRecoverySessionExpired(true);
+          setUpdateError(
+            'This password recovery link is invalid or has expired. Please request a new password reset link.'
+          );
+          return;
+        }
+
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        if (cancelled) return;
+
+        if (
+          (userError && isRecoverySessionInvalidError(userError)) ||
+          (!userError && !userData.user)
+        ) {
+          clearRecoveryStorageFlag();
+          await supabase.auth.signOut({ scope: 'local' });
+          if (cancelled) return;
+          setRecoverySessionExpired(true);
+          setUpdateError(
+            'This password recovery link is invalid or has expired. Please request a new password reset link.'
+          );
+          return;
+        }
+
+        setRecoverySessionExpired(false);
+      } catch {
+        if (!cancelled) {
+          setUpdateError(
+            'Unable to verify your password recovery session right now. Please try again.'
+          );
+        }
+      }
+    };
+
+    void validateRecoverySession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isRecoveryMode]);
 
   const openForgotPasswordModal = () => {
     setResetEmail('');
@@ -127,12 +252,93 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setResetError(null);
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (isSigningIn || isRecoveryMode || hasRecoveryStorageFlag()) return;
+
     onClearPasswordResetNotice?.();
-    const cleanedId =
-      employeeId.trim() || (selectedRole === 'admin' ? SINGLE_ADMIN.id : 'ML-1001');
-    onLogin(selectedRole, cleanedId.toUpperCase());
+    onClearRecoveryError?.();
+    onClearAuthError?.();
+
+    const cleanedCode = employeeCode.trim().toUpperCase();
+    if (!cleanedCode) {
+      setLoginError('Please enter your employee code.');
+      return;
+    }
+
+    if (!password) {
+      setLoginError('Please enter your password.');
+      return;
+    }
+
+    setLoginError(null);
+    setIsSigningIn(true);
+
+    try {
+      const { data, error } = await supabase.functions.invoke<LoginEmployeeResponse>(
+        'login-employee',
+        {
+          body: {
+            employee_code: cleanedCode,
+            password,
+          },
+        }
+      );
+
+      if (error) {
+        const message = await extractFunctionErrorMessage(
+          error,
+          'Unable to sign in. Please check your employee code and password.'
+        );
+        setLoginError(message);
+        return;
+      }
+
+      const accessToken = data?.session?.access_token;
+      const refreshToken = data?.session?.refresh_token;
+
+      if (!data || data.success !== true || !accessToken || !refreshToken) {
+        const serverMessage =
+          (typeof data?.error === 'string' && data.error.trim()) ||
+          (typeof data?.message === 'string' && data.message.trim()) ||
+          'Invalid employee code or password.';
+        setLoginError(serverMessage);
+        return;
+      }
+
+      const { data: sessionData, error: sessionError } =
+        await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+
+      if (sessionError || !sessionData.session || !sessionData.user) {
+        await supabase.auth.signOut({ scope: 'local' });
+        setLoginError(
+          sessionError?.message || 'Unable to establish an authenticated session.'
+        );
+        return;
+      }
+
+      const verification = await onAuthenticated();
+      if (!verification.ok) {
+        setLoginError(
+          verification.error || 'Account verification failed. Access denied.'
+        );
+        return;
+      }
+
+      setPassword('');
+      setShowPassword(false);
+    } catch (err) {
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : 'An unexpected error occurred while signing in. Please try again.'
+      );
+    } finally {
+      setIsSigningIn(false);
+    }
   };
 
   const handleResetSubmit = async (event: React.FormEvent) => {
@@ -150,7 +356,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(cleanedEmail, {
-        redirectTo: RECOVERY_REDIRECT_URL,
+        redirectTo: window.location.origin,
       });
 
       if (error) {
@@ -177,7 +383,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   const handleUpdatePasswordSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (isUpdatingPassword) return;
+    if (isUpdatingPassword || !isRecoveryMode) return;
 
     if (newPassword.length < MIN_PASSWORD_LENGTH) {
       setUpdateError(
@@ -203,6 +409,35 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError || !sessionData.session) {
+        clearRecoveryStorageFlag();
+        await supabase.auth.signOut({ scope: 'local' });
+        setRecoverySessionExpired(true);
+        setUpdateError(
+          'This password recovery link is invalid or has expired. Please request a new password reset link.'
+        );
+        return;
+      }
+
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) {
+        if (isRecoverySessionInvalidError(userError)) {
+          clearRecoveryStorageFlag();
+          await supabase.auth.signOut({ scope: 'local' });
+          setRecoverySessionExpired(true);
+          setUpdateError(
+            'This password recovery link is invalid or has expired. Please request a new password reset link.'
+          );
+          return;
+        }
+
+        setUpdateError(
+          userError.message || 'Unable to verify your password recovery session. Please try again.'
+        );
+        return;
+      }
+
+      if (!userData.user) {
+        clearRecoveryStorageFlag();
         await supabase.auth.signOut({ scope: 'local' });
         setRecoverySessionExpired(true);
         setUpdateError(
@@ -217,6 +452,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
       if (error) {
         if (isRecoverySessionInvalidError(error)) {
+          clearRecoveryStorageFlag();
           await supabase.auth.signOut({ scope: 'local' });
           setRecoverySessionExpired(true);
           setUpdateError(
@@ -229,6 +465,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         return;
       }
 
+      clearRecoveryStorageFlag();
       const { error: signOutError } = await supabase.auth.signOut();
       if (signOutError) {
         await supabase.auth.signOut({ scope: 'local' });
@@ -253,6 +490,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   };
 
   const handleRequestNewLinkFromExpiredRecovery = () => {
+    clearRecoveryStorageFlag();
     setNewPassword('');
     setConfirmPassword('');
     setUpdateError(null);
@@ -263,6 +501,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   const handleCancelRecoveryClick = () => {
     if (isUpdatingPassword) return;
+    clearRecoveryStorageFlag();
     setNewPassword('');
     setConfirmPassword('');
     setUpdateError(null);
@@ -272,78 +511,82 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   const meetsMinLength = newPassword.length >= MIN_PASSWORD_LENGTH;
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
+  const activeLoginError = loginError ?? authError;
 
   return (
-    <div className="relative min-h-screen bg-slate-50/70 flex flex-col justify-between px-4 py-8 sm:px-6 lg:px-8 overflow-hidden">
-      {/* Top enterprise navy-to-violet accent strip */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-navy-950 via-navy-800 to-violet-600" />
+    <div
+      style={{ fontFamily: 'var(--ml-font-sans, "Poppins", system-ui, sans-serif)' }}
+      className="relative min-h-screen bg-[#F7F4FA] text-[#242033] flex flex-col justify-between px-4 py-6 sm:px-6 sm:py-8 lg:px-8 overflow-hidden"
+    >
+      {/* Top Mentor Live purple-to-coral brand accent strip */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#291448] via-[#54258B] to-[#FF6B62]" />
 
-      {/* Subtle ambient background glows */}
-      <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-violet-100/70 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-32 right-0 h-80 w-80 rounded-full bg-navy-100/60 blur-3xl" />
+      {/* Subtle ambient lavender & purple glows */}
+      <div className="pointer-events-none absolute -top-36 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-[#A77AD5]/20 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-36 right-0 h-80 w-80 rounded-full bg-[#54258B]/[0.08] blur-3xl" />
 
       {/* Top Subtle Status Header */}
-      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-          <Building2 className="h-3.5 w-3.5 text-navy-700" />
+      <header className="relative z-10 mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex items-center gap-2 text-xs font-medium text-[#625D6B]">
+          <Building2 className="h-3.5 w-3.5 text-[#54258B]" />
           <span>{OFFICE_CONFIG.locationLabel} · {OFFICE_CONFIG.officeTimeShort} IST</span>
         </div>
-        {isRecoveryMode ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-700 shadow-sm">
-            <span className="h-1.5 w-1.5 rounded-full bg-violet-600" />
-            Supabase Auth · Password Recovery
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-700 shadow-sm">
-            <span className="h-1.5 w-1.5 rounded-full bg-violet-600" />
-            Demo Mode · Auth Not Connected
-          </span>
-        )}
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E7DFEF] bg-white/90 px-3 py-1 text-xs font-semibold text-[#54258B] shadow-sm">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              isRecoveryMode ? 'bg-[#FF6B62]' : 'bg-[#A77AD5]'
+            }`}
+          />
+          {isRecoveryMode ? 'Supabase Auth · Password Recovery' : 'Supabase Auth · Connected'}
+        </span>
       </header>
 
       {/* Centered Login / Set New Password Card Container */}
-      <main className="relative z-10 my-auto flex flex-col items-center justify-center py-8 sm:py-10">
+      <main className="relative z-10 my-auto flex flex-col items-center justify-center py-6 sm:py-10">
         <div className="mb-6 flex flex-col items-center text-center">
           <BrandLogo size="lg" />
-          <p className="mt-2.5 text-xs font-semibold uppercase tracking-[0.18em] text-violet-600">
+          <p className="mt-3 text-xs font-bold uppercase tracking-[0.22em] text-[#54258B]">
+            Learn<span className="text-[#FF6B62]">.</span> Grow<span className="text-[#FF6B62]">.</span> Shine<span className="text-[#FF6B62]">.</span>
+          </p>
+          <p className="mt-1 text-xs font-medium text-[#625D6B]">
             {OFFICE_CONFIG.officeName} Workforce Attendance
           </p>
         </div>
 
         {isRecoveryMode ? (
-          <div className="w-full max-w-[440px] rounded-2xl border border-slate-200/90 bg-white p-6 sm:p-8 shadow-xl shadow-navy-950/[0.06]">
+          <div className="w-full max-w-[440px] rounded-2xl border border-[#E7DFEF] bg-white p-6 sm:p-8 shadow-[0_8px_24px_rgba(41,20,72,0.08)]">
             <div className="text-center mb-5">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-violet-50 text-violet-600 ring-1 ring-violet-100">
+              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0E7F8] text-[#54258B] ring-1 ring-[#E7DFEF]">
                 <KeyRound className="h-5 w-5" />
               </div>
-              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-navy-950">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#291448]">
                 Set a new password
               </h1>
-              <p className="mt-1.5 text-sm text-slate-500">
+              <p className="mt-1.5 text-sm text-[#625D6B]">
                 Create a new password for your mentorLive account.
               </p>
             </div>
 
-            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-navy-100 bg-navy-50/60 px-3.5 py-2.5 text-xs text-navy-900">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
-              <p className="leading-relaxed">
-                Password must be at least <span className="font-semibold">8 characters</span>. After updating, you will be signed out and returned to the login screen.
+            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-[#E7DFEF] bg-[#F7F4FA] px-3.5 py-2.5 text-xs text-[#242033]">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#54258B]" />
+              <p className="leading-relaxed text-[#625D6B]">
+                Password must be at least <span className="font-semibold text-[#291448]">8 characters</span>. After updating, you will be signed out and returned to the login screen.
               </p>
             </div>
 
             {updateError && (
               <div
                 role="alert"
-                className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-800"
+                className="mb-5 flex items-start gap-2.5 rounded-xl border border-[#FF6B62]/45 bg-[#FFF5F4] px-3.5 py-3 text-xs text-[#242033]"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6B62]" />
                 <div className="space-y-1.5">
-                  <p className="font-medium leading-relaxed">{updateError}</p>
+                  <p className="font-medium leading-relaxed text-[#242033]">{updateError}</p>
                   {recoverySessionExpired && (
                     <button
                       type="button"
                       onClick={handleRequestNewLinkFromExpiredRecovery}
-                      className="font-semibold text-violet-700 hover:text-violet-800 underline focus:outline-none"
+                      className="font-semibold text-[#54258B] hover:text-[#291448] underline focus:outline-none focus:ring-2 focus:ring-[#A77AD5]/40 rounded"
                     >
                       Request a new reset link
                     </button>
@@ -356,12 +599,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div>
                 <label
                   htmlFor="new-password"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#625D6B]"
                 >
                   New Password
                 </label>
                 <div className="relative mt-1.5">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A77AD5]" />
                   <input
                     id="new-password"
                     type={showNewPassword ? 'text' : 'password'}
@@ -374,7 +617,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     autoComplete="new-password"
                     minLength={MIN_PASSWORD_LENGTH}
                     disabled={isUpdatingPassword || recoverySessionExpired}
-                    className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-11 text-sm font-medium text-navy-950 placeholder:text-slate-400 shadow-sm focus:border-violet-600 focus:outline-none focus:ring-4 focus:ring-violet-600/10 disabled:bg-slate-50 disabled:text-slate-400 transition-all"
+                    className="w-full rounded-xl border border-[#E7DFEF] bg-white py-2.5 pl-10 pr-11 text-sm font-medium text-[#242033] placeholder:text-[#625D6B]/60 shadow-sm focus:border-[#A77AD5] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/25 disabled:bg-[#F7F4FA] disabled:text-[#625D6B]/60 transition-all"
                     required
                   />
                   <button
@@ -382,7 +625,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     onClick={() => setShowNewPassword((prev) => !prev)}
                     aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
                     disabled={isUpdatingPassword || recoverySessionExpired}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:pointer-events-none transition-colors"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#625D6B] hover:bg-[#F7F4FA] hover:text-[#54258B] focus:outline-none focus:ring-2 focus:ring-[#A77AD5]/30 disabled:pointer-events-none transition-colors"
                   >
                     {showNewPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -396,12 +639,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div>
                 <label
                   htmlFor="confirm-password"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#625D6B]"
                 >
                   Confirm New Password
                 </label>
                 <div className="relative mt-1.5">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A77AD5]" />
                   <input
                     id="confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
@@ -414,7 +657,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     autoComplete="new-password"
                     minLength={MIN_PASSWORD_LENGTH}
                     disabled={isUpdatingPassword || recoverySessionExpired}
-                    className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-11 text-sm font-medium text-navy-950 placeholder:text-slate-400 shadow-sm focus:border-violet-600 focus:outline-none focus:ring-4 focus:ring-violet-600/10 disabled:bg-slate-50 disabled:text-slate-400 transition-all"
+                    className="w-full rounded-xl border border-[#E7DFEF] bg-white py-2.5 pl-10 pr-11 text-sm font-medium text-[#242033] placeholder:text-[#625D6B]/60 shadow-sm focus:border-[#A77AD5] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/25 disabled:bg-[#F7F4FA] disabled:text-[#625D6B]/60 transition-all"
                     required
                   />
                   <button
@@ -426,7 +669,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         : 'Show confirm password'
                     }
                     disabled={isUpdatingPassword || recoverySessionExpired}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:pointer-events-none transition-colors"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#625D6B] hover:bg-[#F7F4FA] hover:text-[#54258B] focus:outline-none focus:ring-2 focus:ring-[#A77AD5]/30 disabled:pointer-events-none transition-colors"
                   >
                     {showConfirmPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -439,19 +682,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs">
                 <span
-                  className={`inline-flex items-center gap-1.5 font-medium ${
-                    meetsMinLength ? 'text-emerald-600' : 'text-slate-400'
+                  className={`inline-flex items-center gap-1.5 font-medium transition-colors ${
+                    meetsMinLength ? 'text-[#54258B] font-semibold' : 'text-[#625D6B]/70'
                   }`}
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2
+                    className={`h-3.5 w-3.5 ${
+                      meetsMinLength ? 'text-[#54258B]' : 'text-[#A77AD5]/70'
+                    }`}
+                  />
                   At least 8 characters
                 </span>
                 <span
-                  className={`inline-flex items-center gap-1.5 font-medium ${
-                    passwordsMatch ? 'text-emerald-600' : 'text-slate-400'
+                  className={`inline-flex items-center gap-1.5 font-medium transition-colors ${
+                    passwordsMatch ? 'text-[#54258B] font-semibold' : 'text-[#625D6B]/70'
                   }`}
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2
+                    className={`h-3.5 w-3.5 ${
+                      passwordsMatch ? 'text-[#54258B]' : 'text-[#A77AD5]/70'
+                    }`}
+                  />
                   Passwords match
                 </span>
               </div>
@@ -459,60 +710,60 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <button
                 type="submit"
                 disabled={isUpdatingPassword || recoverySessionExpired}
-                className="group mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-navy-950 px-5 py-3 text-sm font-semibold text-white shadow-md shadow-navy-950/15 hover:bg-navy-900 focus:outline-none focus:ring-4 focus:ring-violet-500/20 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 transition-all"
+                className="group mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#54258B] px-5 py-3 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(84,37,139,0.22)] hover:bg-[#452071] active:bg-[#391B60] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/35 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 transition-all"
               >
                 {isUpdatingPassword ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
+                    <Loader2 className="h-4 w-4 animate-spin text-[#E7DFEF]" />
                     <span>Updating Password...</span>
                   </>
                 ) : (
                   <>
                     <span>Update Password</span>
-                    <ArrowRight className="h-4 w-4 text-violet-300 transition-transform group-hover:translate-x-0.5" />
+                    <ArrowRight className="h-4 w-4 text-[#E7DFEF] transition-transform group-hover:translate-x-0.5" />
                   </>
                 )}
               </button>
             </form>
 
-            <div className="mt-5 border-t border-slate-100 pt-4 text-center">
+            <div className="mt-5 border-t border-[#E7DFEF] pt-4 text-center">
               <button
                 type="button"
                 onClick={handleCancelRecoveryClick}
                 disabled={isUpdatingPassword}
-                className="text-xs font-semibold text-slate-500 hover:text-navy-950 hover:underline focus:outline-none disabled:opacity-50"
+                className="text-xs font-semibold text-[#625D6B] hover:text-[#291448] hover:underline focus:outline-none focus:ring-2 focus:ring-[#A77AD5]/30 rounded disabled:opacity-50"
               >
                 Cancel and return to login
               </button>
             </div>
           </div>
         ) : (
-          <div className="w-full max-w-[440px] rounded-2xl border border-slate-200/90 bg-white p-6 sm:p-8 shadow-xl shadow-navy-950/[0.06]">
-            <div className="text-center mb-5">
-              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-navy-950">
+          <div className="w-full max-w-[440px] rounded-2xl border border-[#E7DFEF] bg-white p-6 sm:p-8 shadow-[0_8px_24px_rgba(41,20,72,0.08)]">
+            <div className="text-center mb-6">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#291448]">
                 Sign in to mentorLive
               </h1>
-              <p className="mt-1.5 text-sm text-slate-500">
-                Frontend UI preview with sample demo data.
+              <p className="mt-1.5 text-sm text-[#625D6B]">
+                Enter your employee code and password to access your portal.
               </p>
             </div>
 
             {recoveryError && (
               <div
                 role="alert"
-                className="mb-4 flex items-start justify-between gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-800"
+                className="mb-4 flex items-start justify-between gap-2.5 rounded-xl border border-[#FF6B62]/45 bg-[#FFF5F4] px-3.5 py-3 text-xs text-[#242033]"
               >
                 <div className="flex items-start gap-2.5">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6B62]" />
                   <div className="space-y-1.5">
-                    <p className="font-semibold text-rose-900">
+                    <p className="font-semibold text-[#291448]">
                       Password Recovery Link Error
                     </p>
-                    <p className="leading-relaxed">{recoveryError}</p>
+                    <p className="leading-relaxed text-[#242033]">{recoveryError}</p>
                     <button
                       type="button"
                       onClick={openForgotPasswordModal}
-                      className="font-semibold text-violet-700 hover:text-violet-800 underline focus:outline-none"
+                      className="font-semibold text-[#54258B] hover:text-[#291448] underline focus:outline-none focus:ring-2 focus:ring-[#A77AD5]/40 rounded"
                     >
                       Request a new reset link
                     </button>
@@ -523,7 +774,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     type="button"
                     onClick={onClearRecoveryError}
                     aria-label="Dismiss recovery error"
-                    className="rounded-lg p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-700"
+                    className="rounded-lg p-1 text-[#FF6B62] hover:bg-[#FF6B62]/15 hover:text-[#291448] transition-colors"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -534,13 +785,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {passwordResetNotice && (
               <div
                 role="status"
-                className="mb-4 flex items-start justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-800"
+                className="mb-4 flex items-start justify-between gap-2.5 rounded-xl border border-[#A77AD5]/45 bg-[#F7F4FA] px-3.5 py-3 text-xs text-[#242033]"
               >
                 <div className="flex items-start gap-2.5">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#54258B]" />
                   <div>
-                    <p className="font-semibold text-emerald-900">Password Updated</p>
-                    <p className="mt-0.5 leading-relaxed">{passwordResetNotice}</p>
+                    <p className="font-semibold text-[#291448]">Password Updated</p>
+                    <p className="mt-0.5 leading-relaxed text-[#625D6B]">
+                      {passwordResetNotice}
+                    </p>
                   </div>
                 </div>
                 {onClearPasswordResetNotice && (
@@ -548,7 +801,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     type="button"
                     onClick={onClearPasswordResetNotice}
                     aria-label="Dismiss password update notice"
-                    className="rounded-lg p-1 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-800"
+                    className="rounded-lg p-1 text-[#54258B] hover:bg-[#E7DFEF]/60 hover:text-[#291448] transition-colors"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -556,98 +809,99 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </div>
             )}
 
-            {/* Explicit Demo Disclaimer Banner */}
-            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-navy-100 bg-navy-50/60 px-3.5 py-2.5 text-xs text-navy-900">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
-              <p className="leading-relaxed">
-                This is a <span className="font-semibold">non-authenticated UI preview</span> using sample demo data. Real authentication will be connected via Supabase later.
-              </p>
-            </div>
-
-            {/* Demo Role Switcher */}
-            <div className="mb-5 rounded-xl border border-slate-200/80 bg-slate-100/75 p-1">
-              <div className="grid grid-cols-2 gap-1">
+            {activeLoginError && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start justify-between gap-2.5 rounded-xl border border-[#FF6B62]/45 bg-[#FFF5F4] px-3.5 py-3 text-xs text-[#242033]"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6B62]" />
+                  <div>
+                    <p className="font-semibold text-[#291448]">Sign-in Failed</p>
+                    <p className="mt-0.5 leading-relaxed text-[#242033]">{activeLoginError}</p>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => handleRolePick('employee')}
-                  className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
-                    selectedRole === 'employee'
-                      ? 'bg-white text-navy-950 shadow-sm ring-1 ring-slate-200/80'
-                      : 'text-slate-600 hover:text-navy-950'
-                  }`}
+                  onClick={() => {
+                    setLoginError(null);
+                    onClearAuthError?.();
+                  }}
+                  aria-label="Dismiss sign-in error"
+                  className="rounded-lg p-1 text-[#FF6B62] hover:bg-[#FF6B62]/15 hover:text-[#291448] transition-colors"
                 >
-                  <Users className="h-3.5 w-3.5 text-violet-600" />
-                  Employee Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRolePick('admin')}
-                  className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
-                    selectedRole === 'admin'
-                      ? 'bg-white text-navy-950 shadow-sm ring-1 ring-slate-200/80'
-                      : 'text-slate-600 hover:text-navy-950'
-                  }`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-violet-600" />
-                  Admin Preview
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-            </div>
+            )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
               <div>
                 <label
-                  htmlFor="employee-id"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                  htmlFor="employee-code"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#625D6B]"
                 >
-                  Employee ID (Demo)
+                  Employee Code
                 </label>
                 <div className="relative mt-1.5">
-                  <BadgeCheck className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <BadgeCheck className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A77AD5]" />
                   <input
-                    id="employee-id"
+                    id="employee-code"
                     type="text"
-                    value={employeeId}
-                    onChange={(e) => setEmployeeId(e.target.value)}
-                    placeholder={selectedRole === 'admin' ? 'ML-ADMIN' : 'e.g. ML-1001'}
-                    className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm font-medium text-navy-950 placeholder:text-slate-400 shadow-sm focus:border-violet-600 focus:outline-none focus:ring-4 focus:ring-violet-600/10 transition-all"
+                    value={employeeCode}
+                    onChange={(e) => {
+                      setEmployeeCode(e.target.value);
+                      if (loginError) setLoginError(null);
+                      if (authError) onClearAuthError?.();
+                    }}
+                    placeholder="e.g. ML-1001"
+                    autoComplete="username"
+                    disabled={isSigningIn}
+                    className="w-full rounded-xl border border-[#E7DFEF] bg-white py-2.5 pl-10 pr-4 text-sm font-medium text-[#242033] placeholder:text-[#625D6B]/60 shadow-sm focus:border-[#A77AD5] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/25 disabled:bg-[#F7F4FA] disabled:text-[#625D6B]/60 transition-all"
                     required
                   />
                 </div>
               </div>
 
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="password"
-                    className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                    className="block text-xs font-semibold uppercase tracking-wider text-[#625D6B]"
                   >
                     Password
                   </label>
                   <button
                     type="button"
                     onClick={openForgotPasswordModal}
-                    className="text-xs font-semibold text-violet-600 hover:text-violet-700 hover:underline focus:outline-none"
+                    className="text-xs font-semibold text-[#54258B] hover:text-[#291448] hover:underline focus:outline-none focus:ring-2 focus:ring-[#A77AD5]/30 rounded"
                   >
                     Forgot password?
                   </button>
                 </div>
                 <div className="relative mt-1.5">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A77AD5]" />
                   <input
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Not verified in frontend preview"
-                    autoComplete="off"
-                    className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-11 text-sm font-medium text-navy-950 placeholder:text-slate-400 shadow-sm focus:border-violet-600 focus:outline-none focus:ring-4 focus:ring-violet-600/10 transition-all"
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (loginError) setLoginError(null);
+                      if (authError) onClearAuthError?.();
+                    }}
+                    placeholder="Enter your password"
+                    autoComplete="current-password"
+                    disabled={isSigningIn}
+                    required
+                    className="w-full rounded-xl border border-[#E7DFEF] bg-white py-2.5 pl-10 pr-11 text-sm font-medium text-[#242033] placeholder:text-[#625D6B]/60 shadow-sm focus:border-[#A77AD5] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/25 disabled:bg-[#F7F4FA] disabled:text-[#625D6B]/60 transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+                    disabled={isSigningIn}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#625D6B] hover:bg-[#F7F4FA] hover:text-[#54258B] focus:outline-none focus:ring-2 focus:ring-[#A77AD5]/30 disabled:pointer-events-none transition-colors"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -660,23 +914,26 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               <button
                 type="submit"
-                className="group mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-navy-950 px-5 py-3 text-sm font-semibold text-white shadow-md shadow-navy-950/15 hover:bg-navy-900 focus:outline-none focus:ring-4 focus:ring-violet-500/20 active:scale-[0.99] transition-all"
+                disabled={isSigningIn}
+                className="group mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#54258B] px-5 py-3 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(84,37,139,0.22)] hover:bg-[#452071] active:bg-[#391B60] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/35 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 transition-all"
               >
-                <span>
-                  {selectedRole === 'admin'
-                    ? 'Open Admin Console (Demo)'
-                    : 'Open Employee Portal (Demo)'}
-                </span>
-                <ArrowRight className="h-4 w-4 text-violet-300 transition-transform group-hover:translate-x-0.5" />
+                {isSigningIn ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-[#E7DFEF]" />
+                    <span>Signing In...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Sign In</span>
+                    <ArrowRight className="h-4 w-4 text-[#E7DFEF] transition-transform group-hover:translate-x-0.5" />
+                  </>
+                )}
               </button>
             </form>
 
-            <div className="mt-5 border-t border-slate-100 pt-4 text-center space-y-1">
-              <p className="text-xs font-medium text-slate-500">
+            <div className="mt-5 border-t border-[#E7DFEF] pt-4 text-center">
+              <p className="text-xs font-medium text-[#625D6B]">
                 Schedule: {OFFICE_CONFIG.workingDaysLabel} · {OFFICE_CONFIG.officeTimeShort} IST (Lunch {OFFICE_CONFIG.lunchBreakShort})
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Demo employee IDs: ML-1001 to ML-1014 · Single admin: {SINGLE_ADMIN.name} ({SINGLE_ADMIN.email})
               </p>
             </div>
           </div>
@@ -684,7 +941,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 mx-auto flex w-full max-w-5xl flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
+      <footer className="relative z-10 mx-auto flex w-full max-w-5xl flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-[#625D6B]">
         <span>© {currentYear} {OFFICE_CONFIG.appName}</span>
         <span>{OFFICE_CONFIG.timezone} · Weekly Holiday: {OFFICE_CONFIG.weeklyHoliday}</span>
       </footer>
@@ -699,16 +956,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       >
         {resetSubmitted ? (
           <div className="space-y-4 text-center py-2">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#F0E7F8] text-[#54258B] ring-1 ring-[#E7DFEF]">
               <CheckCircle2 className="h-6 w-6" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-navy-950">
+              <h3 className="text-base font-bold text-[#291448]">
                 Check Your Email
               </h3>
-              <p className="mt-1.5 text-sm text-slate-500 leading-relaxed">
+              <p className="mt-1.5 text-sm text-[#625D6B] leading-relaxed">
                 If an account is registered for{' '}
-                <span className="font-semibold text-navy-900">{submittedEmail}</span>,
+                <span className="font-semibold text-[#291448]">{submittedEmail}</span>,
                 we have sent a password recovery link. Open the link from your inbox to
                 set a new password.
               </p>
@@ -716,7 +973,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <button
               type="button"
               onClick={closeForgotPasswordModal}
-              className="w-full rounded-xl bg-navy-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy-900"
+              className="w-full rounded-xl bg-[#54258B] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#452071] active:bg-[#391B60] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/35 transition-all"
             >
               Back to Login
             </button>
@@ -726,22 +983,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {resetError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+                className="flex items-start gap-2.5 rounded-xl border border-[#FF6B62]/45 bg-[#FFF5F4] px-3.5 py-2.5 text-xs text-[#242033]"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                <p className="font-medium leading-relaxed">{resetError}</p>
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF6B62]" />
+                <p className="font-medium leading-relaxed text-[#242033]">{resetError}</p>
               </div>
             )}
 
             <div>
               <label
                 htmlFor="reset-email"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#625D6B]"
               >
                 Registered Email Address
               </label>
               <div className="relative mt-1.5">
-                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A77AD5]" />
                 <input
                   id="reset-email"
                   type="email"
@@ -754,10 +1011,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   autoComplete="email"
                   disabled={isSendingReset}
                   required
-                  className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3.5 text-sm text-navy-950 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-4 focus:ring-violet-500/10 disabled:bg-slate-50 disabled:text-slate-400"
+                  className="w-full rounded-xl border border-[#E7DFEF] bg-white py-2.5 pl-10 pr-3.5 text-sm font-medium text-[#242033] placeholder:text-[#625D6B]/60 focus:border-[#A77AD5] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/25 disabled:bg-[#F7F4FA] disabled:text-[#625D6B]/60 transition-all"
                 />
               </div>
-              <p className="mt-1.5 text-xs text-slate-500">
+              <p className="mt-1.5 text-xs text-[#625D6B]">
                 Use the email address associated with your Supabase user account.
               </p>
             </div>
@@ -767,16 +1024,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 type="button"
                 onClick={closeForgotPasswordModal}
                 disabled={isSendingReset}
-                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="rounded-xl border border-[#E7DFEF] bg-white px-4 py-2.5 text-sm font-semibold text-[#242033] hover:bg-[#F7F4FA] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/20 disabled:opacity-50 transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSendingReset}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#54258B] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#452071] active:bg-[#391B60] focus:outline-none focus:ring-4 focus:ring-[#A77AD5]/35 disabled:cursor-not-allowed disabled:opacity-60 transition-all"
               >
-                {isSendingReset && <Loader2 className="h-4 w-4 animate-spin" />}
+                {isSendingReset && <Loader2 className="h-4 w-4 animate-spin text-[#E7DFEF]" />}
                 <span>{isSendingReset ? 'Sending Link...' : 'Send Reset Link'}</span>
               </button>
             </div>
@@ -786,4 +1043,3 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     </div>
   );
 };
-

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { LogOut, CalendarDays, Building2 } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
+import { PwaInstallBanner } from '../ui/PwaInstallBanner';
 import type { Employee } from '../../types/attendance';
 import { formatIstHeaderDate } from '../../utils/attendanceUtils';
 
@@ -35,7 +36,7 @@ export const EmployeeLayout: React.FC<EmployeeLayoutProps> = ({
 
   return (
     <div className="min-h-screen bg-white text-slate-900 flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <BrandLogo size="sm" />
@@ -74,7 +75,7 @@ export const EmployeeLayout: React.FC<EmployeeLayoutProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-navy-950 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-navy-950 transition-colors touch-manipulation cursor-pointer select-none"
               aria-label="Sign out"
             >
               <LogOut className="h-4 w-4" />
@@ -84,7 +85,8 @@ export const EmployeeLayout: React.FC<EmployeeLayoutProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 space-y-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
+        <PwaInstallBanner />
         {children}
       </main>
     </div>

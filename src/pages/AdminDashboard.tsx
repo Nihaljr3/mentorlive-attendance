@@ -14,12 +14,17 @@ import {
   Mail,
   Clock,
   FileText,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import type {
   AdminSection,
   AttendanceAuditEntry,
   AttendanceStatus,
   Employee,
+  RegularizationRequest,
   TodayAttendanceRecord,
 } from '../types/attendance';
 import { DEPARTMENTS, OFFICE_CONFIG } from '../data/mockData';
@@ -55,8 +60,16 @@ interface AdminDashboardProps {
   pendingLeavesCount: number;
   dailySummaryRecipient: string;
   dailySummaryTimeIst: string;
+  regularizations?: RegularizationRequest[];
+  isReviewingRegularization?: boolean;
   onNavigate: (section: AdminSection) => void;
   onApplyCorrection: (payload: ManualCorrectionPayload) => void;
+  onReviewRegularization?: (
+    regularizationId: string,
+    decision: 'approved' | 'rejected',
+    reviewNote?: string
+  ) => Promise<boolean>;
+  onRefreshRegularizations?: () => Promise<void>;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -66,13 +79,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   pendingLeavesCount,
   dailySummaryRecipient,
   dailySummaryTimeIst,
+  regularizations = [],
+  isReviewingRegularization = false,
   onNavigate,
   onApplyCorrection,
+  onReviewRegularization,
+  onRefreshRegularizations,
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | AttendanceStatus>('All');
   const [departmentFilter, setDepartmentFilter] = useState<string>('All');
+
+  // Review Regularization Modal State
+  const [selectedRegForReview, setSelectedRegForReview] = useState<RegularizationRequest | null>(null);
+  const [reviewDecision, setReviewDecision] = useState<'approved' | 'rejected'>('approved');
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -83,6 +106,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const isSunday = useMemo(() => isSundayInIst(now), [now]);
   const todayLabel = useMemo(() => formatIstShortDate(now), [now]);
+
+  const pendingRegularizations = useMemo(
+    () => regularizations.filter((r) => r.status === 'pending'),
+    [regularizations]
+  );
 
   // Manual Correction Modal State
   const [editingRecord, setEditingRecord] = useState<TodayAttendanceRecord | null>(
@@ -101,13 +129,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const scheduledCount = isSunday ? 0 : total - inactiveCount;
     const present = attendanceRecords.filter((r) => r.status === 'Present').length;
     const late = attendanceRecords.filter((r) => r.status === 'Late').length;
+    const halfDay = attendanceRecords.filter((r) => r.status === 'Half Day').length;
     const absent = attendanceRecords.filter((r) => r.status === 'Absent').length;
     const leave = attendanceRecords.filter((r) => r.status === 'Leave').length;
     const incomplete = attendanceRecords.filter(
       (r) => r.status === 'Incomplete'
     ).length;
 
-    const attended = present + late + incomplete;
+    const attended = present + late + halfDay + incomplete;
     const rate =
       scheduledCount > 0 ? Math.round((attended / scheduledCount) * 100) : 0;
 
@@ -117,6 +146,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       scheduledCount,
       present,
       late,
+      halfDay,
       absent,
       leave,
       incomplete,
@@ -283,6 +313,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              const el = document.getElementById('pending-regularizations-section');
+              if (el) el.scrollIntoView({ behavior: 'smooth' });
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+              pendingRegularizations.length > 0
+                ? 'border-amber-300 bg-amber-50 text-amber-900 shadow-sm'
+                : 'border-slate-200 bg-white text-navy-900 hover:bg-slate-50'
+            }`}
+          >
+            <span>Regularizations</span>
+            {pendingRegularizations.length > 0 && (
+              <span className="rounded-full bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {pendingRegularizations.length}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => onNavigate('leaves')}
@@ -476,6 +526,142 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       </section>
 
+      {/* Pending Attendance Regularizations Section */}
+      <section
+        id="pending-regularizations-section"
+        className="rounded-2xl border border-slate-200 bg-white shadow-card overflow-hidden"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+              <Clock className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base sm:text-lg font-bold text-navy-950">
+                  Pending Regularization Requests
+                </h3>
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
+                  {pendingRegularizations.length} Pending
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Review employee late check-in and early departure regularization submissions
+              </p>
+            </div>
+          </div>
+
+          {onRefreshRegularizations && (
+            <button
+              type="button"
+              onClick={() => void onRefreshRegularizations()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Refresh</span>
+            </button>
+          )}
+        </div>
+
+        {pendingRegularizations.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-500 mb-2" />
+            <p className="font-semibold text-slate-800">All Regularizations Up to Date</p>
+            <p className="text-xs text-slate-400 mt-0.5">
+              There are no pending employee regularization requests awaiting administrator review.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="px-6 py-3.5">Employee</th>
+                  <th className="px-6 py-3.5">Date</th>
+                  <th className="px-6 py-3.5">Type</th>
+                  <th className="px-6 py-3.5">Reason</th>
+                  <th className="px-6 py-3.5">Proposed Time</th>
+                  <th className="px-6 py-3.5">Submitted</th>
+                  <th className="px-6 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {pendingRegularizations.map((req) => (
+                  <tr key={req.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#54258B]/10 text-[#54258B] text-xs font-bold">
+                          {req.employee_name ? getInitials(req.employee_name) : 'EM'}
+                        </div>
+                        <div>
+                          <p className="font-semibold text-navy-950 text-xs">
+                            {req.employee_name || 'Employee'}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {req.employee_code || req.user_id.slice(0, 8)}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-xs font-medium text-slate-700">
+                      {req.created_at ? req.created_at.slice(0, 10) : 'Today'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-xs">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                        {req.regularization_type === 'late_check_in'
+                          ? 'Late Check-in'
+                          : 'Early Departure'}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-xs text-slate-700 max-w-xs truncate" title={req.reason}>
+                      {req.reason}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-xs text-slate-500">
+                      {req.proposed_checkout_at
+                        ? req.proposed_checkout_at.slice(11, 16)
+                        : '—'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-xs text-slate-400">
+                      {req.created_at ? req.created_at.slice(11, 16) : '—'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRegForReview(req);
+                            setReviewDecision('approved');
+                            setReviewNote('');
+                            setReviewError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRegForReview(req);
+                            setReviewDecision('rejected');
+                            setReviewNote('');
+                            setReviewError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {/* Today's Attendance Table Card */}
       <section className="rounded-2xl border border-slate-200 bg-white shadow-card overflow-hidden">
         <div className="border-b border-slate-100 px-5 py-4 sm:px-6 space-y-4">
@@ -492,7 +678,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {(['All', 'Present', 'Late', 'Absent', 'Leave', 'Incomplete'] as const).map(
+              {(['All', 'Present', 'Late', 'Half Day', 'Absent', 'Leave', 'Incomplete'] as const).map(
                 (status) => (
                   <button
                     key={status}
@@ -961,6 +1147,144 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Review Regularization Modal */}
+      <Modal
+        open={Boolean(selectedRegForReview)}
+        onClose={() => setSelectedRegForReview(null)}
+        title={`Review Attendance Regularization`}
+        subtitle={`Request by ${selectedRegForReview?.employee_name || 'Employee'} (${selectedRegForReview?.employee_code || ''})`}
+      >
+        {selectedRegForReview && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!onReviewRegularization) return;
+              setReviewError(null);
+              const ok = await onReviewRegularization(
+                selectedRegForReview.id,
+                reviewDecision,
+                reviewNote
+              );
+              if (ok) {
+                setSelectedRegForReview(null);
+              }
+            }}
+            className="space-y-4 p-5 sm:p-6"
+          >
+            {reviewError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                {reviewError}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-navy-900">
+                  Type:{' '}
+                  {selectedRegForReview.regularization_type === 'late_check_in'
+                    ? 'Late Check-In'
+                    : 'Early Departure'}
+                </span>
+                <span className="text-slate-400">
+                  {selectedRegForReview.created_at ? selectedRegForReview.created_at.slice(0, 10) : 'Today'}
+                </span>
+              </div>
+              <p className="text-slate-500 font-medium mt-1">Employee Reason:</p>
+              <p className="font-semibold text-navy-950 text-sm italic">
+                &ldquo;{selectedRegForReview.reason}&rdquo;
+              </p>
+              {selectedRegForReview.proposed_checkout_at && (
+                <p className="text-[11px] text-slate-500">
+                  Proposed Out Time: {selectedRegForReview.proposed_checkout_at.slice(11, 16)} IST
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                Review Decision
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReviewDecision('approved')}
+                  className={`rounded-xl border p-3 text-left text-xs font-semibold transition-all ${
+                    reviewDecision === 'approved'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-200'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-emerald-700 font-bold">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Approve Request
+                  </span>
+                  <span className="block text-[11px] font-normal text-slate-500 mt-1">
+                    Grant Present status for the shift
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setReviewDecision('rejected')}
+                  className={`rounded-xl border p-3 text-left text-xs font-semibold transition-all ${
+                    reviewDecision === 'rejected'
+                      ? 'border-rose-600 bg-rose-50 text-rose-800 ring-2 ring-rose-200'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-rose-700 font-bold">
+                    <XCircle className="h-4 w-4" />
+                    Reject Request
+                  </span>
+                  <span className="block text-[11px] font-normal text-slate-500 mt-1">
+                    Apply configured half-day policy
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="review-note"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+              >
+                Review Note (Optional)
+              </label>
+              <textarea
+                id="review-note"
+                rows={3}
+                value={reviewNote}
+                onChange={(e) => setReviewNote(e.target.value)}
+                placeholder="e.g. Approved with management exception, or Unexcused late arrival..."
+                className="w-full rounded-xl border border-slate-200 p-3 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setSelectedRegForReview(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isReviewingRegularization}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50 ${
+                  reviewDecision === 'approved'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
+                }`}
+              >
+                {isReviewingRegularization && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Confirm {reviewDecision === 'approved' ? 'Approval' : 'Rejection'}</span>
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

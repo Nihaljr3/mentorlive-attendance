@@ -9,57 +9,124 @@ import {
   CheckCircle2,
   AlertCircle,
   Timer,
-  RotateCcw,
   Filter,
   Coffee,
   CalendarOff,
+  Loader2,
+  RefreshCw,
+  WifiOff,
+  X,
+  FileText,
+  AlertTriangle,
+  Send,
+  ShieldCheck,
+  Info,
 } from 'lucide-react';
 import type {
+  AttendanceSettings,
   AttendanceStatus,
   Employee,
   EmployeeHistoryRecord,
+  RegularizationRequest,
+  RegularizationType,
 } from '../types/attendance';
 import { OFFICE_CONFIG } from '../data/mockData';
 import {
   NET_TARGET_MINUTES,
+  POLICY_2_EFFECTIVE_DATE,
+  POLICY_2_REQUIRED_ELAPSED_HOURS,
   calculateLiveNetWorkingSeconds,
+  calculateMinimumCheckoutDate,
   calculateNetWorkingMinutes,
   classifyCheckInDate,
   formatIstClockTime,
+  formatIstIsoDate,
   formatIstLongDate,
   formatIstMonthYear,
   formatIstShortTime,
   formatMinutesLabel,
   formatSecondsLabel,
-  getCheckInEligibility,
   getIstMinutesFromDate,
+  getPolicyAwareCheckInEligibility,
+  isEarlyCheckoutDate,
+  isPolicy2Active,
 } from '../utils/attendanceUtils';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { StatCard } from '../components/ui/StatCard';
+import { Modal } from '../components/ui/Modal';
+
+export interface AttendanceActionFeedback {
+  type: 'success' | 'error';
+  message: string;
+}
 
 interface EmployeeDashboardProps {
   employee: Employee;
   history: EmployeeHistoryRecord[];
+  todayAttendanceId: string | null;
   checkInDate: Date | null;
   checkOutDate: Date | null;
   todayLogStatus?: AttendanceStatus;
-  onCheckIn: (timestamp: Date) => void;
-  onCheckOut: (timestamp: Date) => void;
-  onResetTodayPunch: () => void;
+  isLoadingAttendance: boolean;
+  attendanceError: string | null;
+  isCheckingIn: boolean;
+  isCheckingOut: boolean;
+  isOnline?: boolean;
+  actionFeedback: AttendanceActionFeedback | null;
+  regularizations?: RegularizationRequest[];
+  settings?: AttendanceSettings;
+  isSubmittingRegularization?: boolean;
+  onCheckIn: (reason?: string) => Promise<void>;
+  onCheckOut: (reason?: string) => Promise<void>;
+  onSubmitRegularization?: (payload: {
+    attendance_id: string;
+    regularization_type: RegularizationType;
+    reason: string;
+    proposed_checkout_at?: string | null;
+  }) => Promise<boolean>;
+  onRefreshAttendance: () => Promise<void>;
+  onDismissActionFeedback: () => void;
 }
 
 export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   employee,
   history,
+  todayAttendanceId,
   checkInDate,
   checkOutDate,
   todayLogStatus,
+  isLoadingAttendance,
+  attendanceError,
+  isCheckingIn,
+  isCheckingOut,
+  isOnline,
+  actionFeedback,
+  regularizations = [],
+  settings,
+  isSubmittingRegularization = false,
   onCheckIn,
   onCheckOut,
-  onResetTodayPunch,
+  onSubmitRegularization,
+  onRefreshAttendance,
+  onDismissActionFeedback,
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
   const [historyFilter, setHistoryFilter] = useState<'All' | AttendanceStatus>('All');
+
+  // Regularization modal state
+  const [isRegModalOpen, setIsRegModalOpen] = useState(false);
+  const [regType, setRegType] = useState<RegularizationType>('late_check_in');
+  const [regReason, setRegReason] = useState('');
+  const [regProposedCheckout, setRegProposedCheckout] = useState('');
+  const [regError, setRegError] = useState<string | null>(null);
+
+  // Early check-out modal state
+  const [isEarlyCheckoutModalOpen, setIsEarlyCheckoutModalOpen] = useState(false);
+  const [earlyCheckoutReason, setEarlyCheckoutReason] = useState('');
+  const [earlyCheckoutError, setEarlyCheckoutError] = useState<string | null>(null);
+
+  const effectiveIsOnline =
+    isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -67,6 +134,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const policyEffectiveDate = settings?.policyEffectiveDate || POLICY_2_EFFECTIVE_DATE;
+  const isPolicy2 = useMemo(
+    () => isPolicy2Active(now, policyEffectiveDate),
+    [now, policyEffectiveDate]
+  );
+  const requiredElapsedHours = settings?.requiredElapsedHours ?? POLICY_2_REQUIRED_ELAPSED_HOURS;
 
   const greeting = useMemo(() => {
     const minutes = getIstMinutesFromDate(now);
@@ -77,8 +151,25 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   }, [now]);
 
   const fullDateLabel = useMemo(() => formatIstLongDate(now), [now]);
+  const todayIsoDate = useMemo(() => formatIstIsoDate(now), [now]);
+  const currentMonthPrefix = useMemo(() => todayIsoDate.slice(0, 7), [todayIsoDate]);
 
-  const checkInEligibility = useMemo(() => getCheckInEligibility(now), [now]);
+  const checkInEligibility = useMemo(
+    () =>
+      getPolicyAwareCheckInEligibility(
+        now,
+        policyEffectiveDate,
+        settings?.earliestCheckIn
+          ? Number(settings.earliestCheckIn.split(':')[0]) * 60 +
+              Number(settings.earliestCheckIn.split(':')[1])
+          : undefined,
+        settings?.normalCheckInDeadline
+          ? Number(settings.normalCheckInDeadline.split(':')[0]) * 60 +
+              Number(settings.normalCheckInDeadline.split(':')[1])
+          : undefined
+      ),
+    [now, policyEffectiveDate, settings]
+  );
 
   const isOnLeaveToday =
     employee.accountStatus === 'On Leave' || todayLogStatus === 'Leave';
@@ -90,8 +181,18 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         ? 'Account is marked On Leave today.'
         : null;
 
+  const isPunchBusy = isLoadingAttendance || isCheckingIn || isCheckingOut;
+
   const canCheckIn =
-    !checkInDate && !accountRestrictionReason && checkInEligibility.allowed;
+    effectiveIsOnline &&
+    !isPunchBusy &&
+    !checkInDate &&
+    !accountRestrictionReason &&
+    checkInEligibility.allowed;
+
+  const canCheckOut =
+    effectiveIsOnline &&
+    !isPunchBusy && Boolean(checkInDate) && !checkOutDate;
 
   // Strict employee isolation: only records belonging to the logged-in employee
   const ownHistory = useMemo(
@@ -99,6 +200,32 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     [history, employee.id]
   );
 
+  // Policy 2.0 Minimum Checkout Time (CheckIn + 7 Hours)
+  const minCheckoutDate = useMemo(() => {
+    if (!checkInDate) return null;
+    return calculateMinimumCheckoutDate(checkInDate, requiredElapsedHours);
+  }, [checkInDate, requiredElapsedHours]);
+
+  const minCheckoutTimeLabel = useMemo(() => {
+    if (!minCheckoutDate) return '-- : --';
+    return formatIstShortTime(minCheckoutDate);
+  }, [minCheckoutDate]);
+
+  // Total elapsed seconds from check-in to (checkOutDate or now)
+  const liveElapsedSeconds = useMemo(() => {
+    if (!checkInDate) return 0;
+    const end = checkOutDate ?? now;
+    return Math.max(0, Math.floor((end.getTime() - checkInDate.getTime()) / 1000));
+  }, [checkInDate, checkOutDate, now]);
+
+  // Is current time / checkout time early under Policy 2.0?
+  const isCurrentlyEarly = useMemo(() => {
+    if (!checkInDate || !isPolicy2) return false;
+    const end = checkOutDate ?? now;
+    return isEarlyCheckoutDate(checkInDate, end, requiredElapsedHours);
+  }, [checkInDate, checkOutDate, now, isPolicy2, requiredElapsedHours]);
+
+  // Net working seconds
   const liveNetSeconds = useMemo(() => {
     if (!checkInDate) return 0;
     const endPoint = checkOutDate ?? now;
@@ -107,52 +234,93 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   const completedNetMinutes = useMemo(() => {
     if (!checkInDate || !checkOutDate) return null;
-    return calculateNetWorkingMinutes(
-      formatIstShortTime(checkInDate),
-      formatIstShortTime(checkOutDate)
+    return Math.max(
+      0,
+      Math.floor(calculateLiveNetWorkingSeconds(checkInDate, checkOutDate) / 60)
     );
   }, [checkInDate, checkOutDate]);
 
-  const targetSeconds = NET_TARGET_MINUTES * 60; // 5 hours net (18,000s)
+  // Target seconds for progress bar: 7 hours elapsed (25,200s) under Policy 2.0, or 5 hours net (18,000s) legacy
+  const targetSeconds = isPolicy2
+    ? requiredElapsedHours * 3600
+    : NET_TARGET_MINUTES * 60;
+
   const shiftProgressPct = useMemo(() => {
     if (!checkInDate) return 0;
-    const effectiveSecs =
-      completedNetMinutes !== null ? completedNetMinutes * 60 : liveNetSeconds;
+    const effectiveSecs = isPolicy2
+      ? liveElapsedSeconds
+      : completedNetMinutes !== null
+        ? completedNetMinutes * 60
+        : liveNetSeconds;
     return Math.min(100, Math.round((effectiveSecs / targetSeconds) * 100));
-  }, [checkInDate, completedNetMinutes, liveNetSeconds, targetSeconds]);
+  }, [
+    checkInDate,
+    isPolicy2,
+    liveElapsedSeconds,
+    completedNetMinutes,
+    liveNetSeconds,
+    targetSeconds,
+  ]);
 
   const todayCheckInClassification = useMemo(() => {
     if (!checkInDate) return null;
     return classifyCheckInDate(checkInDate);
   }, [checkInDate]);
 
-  const todayBadgeStatus:
-    | 'Present'
-    | 'Late'
-    | 'Incomplete'
-    | 'Leave'
-    | 'Inactive'
-    | 'Not Checked In' =
+  const isLateArrival = todayCheckInClassification === 'Late';
+
+  // Today's regularizations
+  const todayLateReg = useMemo(() => {
+    if (!todayAttendanceId && !checkInDate) return undefined;
+    return regularizations.find(
+      (r) =>
+        (todayAttendanceId && r.attendance_id === todayAttendanceId) ||
+        (r.regularization_type === 'late_check_in' && r.created_at.startsWith(todayIsoDate))
+    );
+  }, [regularizations, todayAttendanceId, checkInDate, todayIsoDate]);
+
+  const todayEarlyReg = useMemo(() => {
+    if (!todayAttendanceId && !checkInDate) return undefined;
+    return regularizations.find(
+      (r) =>
+        (todayAttendanceId && r.attendance_id === todayAttendanceId) ||
+        (r.regularization_type === 'early_departure' && r.created_at.startsWith(todayIsoDate))
+    );
+  }, [regularizations, todayAttendanceId, checkInDate, todayIsoDate]);
+
+  const todayBadgeStatus: AttendanceStatus | 'Inactive' | 'Not Checked In' =
     employee.accountStatus === 'Inactive'
       ? 'Inactive'
       : isOnLeaveToday && !checkInDate
         ? 'Leave'
         : !checkInDate
           ? 'Not Checked In'
-          : !checkOutDate
-            ? 'Incomplete'
-            : (todayCheckInClassification ?? 'Present');
+          : todayLogStatus
+            ? todayLogStatus
+            : !checkOutDate
+              ? 'Incomplete'
+              : (todayCheckInClassification ?? 'Present');
 
-  // Monthly attendance summary derived strictly from this employee's records
+  // Monthly summary
   const monthlySummary = useMemo(() => {
-    const presentCount = ownHistory.filter((r) => r.status === 'Present').length;
-    const lateCount = ownHistory.filter((r) => r.status === 'Late').length;
-    const leaveCount = ownHistory.filter((r) => r.status === 'Leave').length;
-    const absentCount = ownHistory.filter((r) => r.status === 'Absent').length;
-    const incompleteCount = ownHistory.filter((r) => r.status === 'Incomplete').length;
+    const monthRows = ownHistory.filter((row) =>
+      row.attendanceDate ? row.attendanceDate.startsWith(currentMonthPrefix) : true
+    );
 
-    const totalHistoricalMinutes = ownHistory.reduce((sum, row) => {
-      if (row.id.startsWith('HIS-TODAY')) return sum;
+    const presentCount = monthRows.filter((r) => r.status === 'Present').length;
+    const lateCount = monthRows.filter((r) => r.status === 'Late').length;
+    const halfDayCount = monthRows.filter((r) => r.status === 'Half Day').length;
+    const leaveCount = monthRows.filter((r) => r.status === 'Leave').length;
+    const absentCount = monthRows.filter((r) => r.status === 'Absent').length;
+    const incompleteCount = monthRows.filter((r) => r.status === 'Incomplete').length;
+
+    const totalHistoricalMinutes = monthRows.reduce((sum, row) => {
+      if (
+        (todayAttendanceId && row.id === todayAttendanceId) ||
+        row.attendanceDate === todayIsoDate
+      ) {
+        return sum;
+      }
       return sum + calculateNetWorkingMinutes(row.checkIn, row.checkOut);
     }, 0);
 
@@ -162,26 +330,107 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
     const totalNetMinutes = totalHistoricalMinutes + todayMinutes;
     const trackedCount =
-      presentCount + lateCount + leaveCount + absentCount + incompleteCount;
+      presentCount + lateCount + halfDayCount + leaveCount + absentCount + incompleteCount;
     const attendanceRate =
       trackedCount > 0
-        ? Math.round(((presentCount + lateCount) / trackedCount) * 100)
+        ? Math.round(((presentCount + lateCount + halfDayCount) / trackedCount) * 100)
         : 0;
 
     return {
       presentCount,
       lateCount,
+      halfDayCount,
       leaveCount,
       absentCount,
       totalNetHoursLabel: formatMinutesLabel(totalNetMinutes),
       attendanceRate,
     };
-  }, [ownHistory, checkInDate, completedNetMinutes, liveNetSeconds]);
+  }, [
+    ownHistory,
+    currentMonthPrefix,
+    todayAttendanceId,
+    todayIsoDate,
+    checkInDate,
+    completedNetMinutes,
+    liveNetSeconds,
+  ]);
 
   const filteredHistory = useMemo(() => {
     if (historyFilter === 'All') return ownHistory;
     return ownHistory.filter((item) => item.status === historyFilter);
   }, [ownHistory, historyFilter]);
+
+  // Handle Checkout Click
+  const handleCheckOutClick = () => {
+    if (!checkInDate) return;
+
+    // Under Policy 2.0, if checking out before minimum checkout time, prompt for early departure regularization
+    if (isPolicy2 && isCurrentlyEarly) {
+      setEarlyCheckoutReason('');
+      setEarlyCheckoutError(null);
+      setIsEarlyCheckoutModalOpen(true);
+      return;
+    }
+
+    void onCheckOut();
+  };
+
+  // Confirm Early Checkout with regularization reason
+  const handleConfirmEarlyCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = earlyCheckoutReason.trim();
+    if (trimmed.length < 4) {
+      setEarlyCheckoutError('Please provide a reason of at least 4 characters.');
+      return;
+    }
+
+    setIsEarlyCheckoutModalOpen(false);
+    await onCheckOut(trimmed);
+  };
+
+  // Open Regularization Modal
+  const handleOpenRegModal = (type: RegularizationType = 'late_check_in') => {
+    setRegType(type);
+    setRegReason('');
+    setRegProposedCheckout(formatIstShortTime(now));
+    setRegError(null);
+    setIsRegModalOpen(true);
+  };
+
+  // Submit Regularization Form
+  const handleSubmitRegForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!todayAttendanceId) {
+      setRegError('No active attendance record found for today.');
+      return;
+    }
+
+    const trimmed = regReason.trim();
+    if (trimmed.length < 4) {
+      setRegError('Reason must be at least 4 characters long.');
+      return;
+    }
+
+    if (!onSubmitRegularization) {
+      setRegError('Regularization service is not available.');
+      return;
+    }
+
+    setRegError(null);
+    const success = await onSubmitRegularization({
+      attendance_id: todayAttendanceId,
+      regularization_type: regType,
+      reason: trimmed,
+      proposed_checkout_at:
+        regType === 'early_departure' && regProposedCheckout
+          ? `${todayIsoDate}T${regProposedCheckout}:00+05:30`
+          : null,
+    });
+
+    if (success) {
+      setIsRegModalOpen(false);
+    }
+  };
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -197,9 +446,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   <span className="text-navy-300">•</span>
                   <span>{employee.id}</span>
                 </span>
-                <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-700">
-                  Demo Data
-                </span>
+                {isPolicy2 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-700 border border-violet-100">
+                    <ShieldCheck className="h-3 w-3" />
+                    <span>Policy 2.0 Active</span>
+                  </span>
+                )}
               </div>
               <h1 className="mt-3 text-2xl sm:text-3xl font-extrabold tracking-tight text-navy-950">
                 {greeting}, {employee.name.split(' ')[0]}!
@@ -233,9 +485,11 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 <Clock className="h-4 w-4" />
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-500">Office Time</p>
+                <p className="text-[11px] font-medium text-slate-500">Office Shift</p>
                 <p className="font-semibold text-navy-950">
-                  {OFFICE_CONFIG.officeTimeShort} (5h Net)
+                  {isPolicy2
+                    ? '08:30–10:00 AM (7h Elapsed)'
+                    : `${OFFICE_CONFIG.officeTimeShort} (5h Net)`}
                 </p>
               </div>
             </div>
@@ -247,7 +501,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <div>
                 <p className="text-[11px] font-medium text-slate-500">Lunch Break</p>
                 <p className="font-semibold text-navy-950">
-                  {OFFICE_CONFIG.lunchBreakShort}
+                  {isPolicy2 ? '60 Mins (Included in 7h)' : OFFICE_CONFIG.lunchBreakShort}
                 </p>
               </div>
             </div>
@@ -255,73 +509,263 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
           {/* Action Buttons: Check-in & Check-out */}
           <div className="space-y-3">
+            {!effectiveIsOnline && (
+              <div
+                role="alert"
+                className="flex items-center gap-2.5 rounded-xl border border-[#FF6B62]/30 bg-rose-50/90 px-3.5 py-2.5 text-xs font-medium text-rose-900"
+              >
+                <WifiOff className="h-4 w-4 shrink-0 text-[#FF6B62]" />
+                <span>Internet connection required to record verified attendance.</span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => onCheckIn(new Date())}
+                onClick={() => void onCheckIn()}
                 disabled={!canCheckIn}
-                className={`flex items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm font-semibold transition-all ${
+                title={
+                  !effectiveIsOnline
+                    ? 'Internet connection required to record verified attendance'
+                    : undefined
+                }
+                className={`flex min-h-[48px] items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm font-semibold select-none touch-manipulation transition-all ${
                   canCheckIn
-                    ? 'bg-violet-600 text-white shadow-sm shadow-violet-200 hover:bg-violet-700 active:scale-[0.99]'
+                    ? 'bg-[#54258B] text-white shadow-sm shadow-violet-200 hover:bg-[#291448] active:scale-[0.98] cursor-pointer'
                     : 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
                 }`}
               >
-                <LogIn className="h-4 w-4" />
+                {isCheckingIn ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <LogIn className="h-4 w-4" />
+                )}
                 <span>
-                  {checkInDate
-                    ? `Checked In (${formatIstShortTime(checkInDate)})`
-                    : checkInEligibility.code === 'SUNDAY'
-                      ? 'Check-In Disabled (Sunday)'
-                      : 'Check In Now'}
+                  {isCheckingIn
+                    ? 'Checking In...'
+                    : checkInDate
+                      ? `Checked In (${formatIstShortTime(checkInDate)})`
+                      : checkInEligibility.code === 'SUNDAY'
+                        ? 'Check-In Disabled (Sunday)'
+                        : 'Check In Now'}
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => onCheckOut(new Date())}
-                disabled={!checkInDate || Boolean(checkOutDate)}
-                className={`flex items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm font-semibold transition-all ${
-                  checkInDate && !checkOutDate
-                    ? 'bg-navy-950 text-white shadow-sm hover:bg-navy-900 active:scale-[0.99]'
+                onClick={handleCheckOutClick}
+                disabled={!canCheckOut}
+                title={
+                  !effectiveIsOnline
+                    ? 'Internet connection required to record verified attendance'
+                    : undefined
+                }
+                className={`flex min-h-[48px] items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm font-semibold select-none touch-manipulation transition-all ${
+                  canCheckOut
+                    ? 'bg-navy-950 text-white shadow-sm hover:bg-navy-900 active:scale-[0.98] cursor-pointer'
                     : 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
                 }`}
               >
-                <LogOutIcon className="h-4 w-4" />
+                {isCheckingOut ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <LogOutIcon className="h-4 w-4" />
+                )}
                 <span>
-                  {checkOutDate
-                    ? `Checked Out (${formatIstShortTime(checkOutDate)})`
-                    : 'Check Out'}
+                  {isCheckingOut
+                    ? 'Checking Out...'
+                    : checkOutDate
+                      ? `Checked Out (${formatIstShortTime(checkOutDate)})`
+                      : isCurrentlyEarly
+                        ? 'Check Out (Early Departure)'
+                        : 'Check Out'}
                 </span>
               </button>
             </div>
 
-            {!checkInDate && (accountRestrictionReason || !checkInEligibility.allowed) && (
-              <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs font-medium text-amber-800">
-                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-                <span>{accountRestrictionReason ?? checkInEligibility.reason}</span>
+            {isLoadingAttendance && (
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-600">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#54258B]" />
+                <span>Syncing today&apos;s attendance status from Supabase...</span>
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-              <span>
-                Rule: Check-in <span className="font-semibold text-navy-900">10:00 AM–4:00 PM IST</span> · Before <span className="font-semibold text-navy-900">10:15 AM</span> = Present · At/after <span className="font-semibold text-navy-900">10:15 AM</span> = Late · Missing check-out = Incomplete
-              </span>
-              {checkInDate && (
+            {actionFeedback && (
+              <div
+                role={actionFeedback.type === 'error' ? 'alert' : 'status'}
+                className={`flex items-start justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  actionFeedback.type === 'error'
+                    ? 'border-rose-200 bg-rose-50 text-rose-800'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {actionFeedback.type === 'error' ? (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  )}
+                  <p className="font-medium leading-relaxed">{actionFeedback.message}</p>
+                </div>
                 <button
                   type="button"
-                  onClick={onResetTodayPunch}
-                  className="inline-flex items-center gap-1 font-semibold text-violet-600 hover:text-violet-700"
+                  onClick={onDismissActionFeedback}
+                  aria-label="Dismiss notification"
+                  className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-1 opacity-70 hover:opacity-100 touch-manipulation"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset Demo Punch
+                  <X className="h-3.5 w-3.5" />
                 </button>
+              </div>
+            )}
+
+            {/* Late Arrival Regularization Banner */}
+            {checkInDate && isLateArrival && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-bold text-amber-900">
+                        Late Arrival Detected (Check-in after 10:00 AM IST)
+                      </p>
+                      <p className="mt-0.5 text-xs text-amber-800">
+                        {todayLateReg
+                          ? `Regularization status: ${todayLateReg.status.toUpperCase()}`
+                          : 'Company policy requires regularizing late arrivals for admin approval.'}
+                      </p>
+                      {todayLateReg?.review_note && (
+                        <p className="mt-1 text-xs font-semibold text-amber-900 bg-amber-100 rounded px-2 py-0.5 inline-block">
+                          Admin Note: {todayLateReg.review_note}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    {!todayLateReg ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenRegModal('late_check_in')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 active:scale-95"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        <span>Submit Regularization</span>
+                      </button>
+                    ) : (
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-amber-900">Status:</span>
+                        <StatusBadge
+                          status={
+                            todayLateReg.status === 'approved'
+                              ? 'Approved'
+                              : todayLateReg.status === 'rejected'
+                                ? 'Rejected'
+                                : 'Pending'
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Early Departure Regularization Banner */}
+            {checkInDate && todayEarlyReg && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50/90 p-4 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <Info className="h-5 w-5 shrink-0 text-sky-600 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-bold text-sky-900">
+                        Early Departure Regularization
+                      </p>
+                      <p className="mt-0.5 text-xs text-sky-800">
+                        Status: <span className="font-semibold">{todayEarlyReg.status.toUpperCase()}</span> · Reason: {todayEarlyReg.reason}
+                      </p>
+                      {todayEarlyReg.review_note && (
+                        <p className="mt-1 text-xs font-semibold text-sky-950 bg-sky-100 rounded px-2 py-0.5 inline-block">
+                          Admin Note: {todayEarlyReg.review_note}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <StatusBadge
+                    status={
+                      todayEarlyReg.status === 'approved'
+                        ? 'Approved'
+                        : todayEarlyReg.status === 'rejected'
+                          ? 'Rejected'
+                          : 'Pending'
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Early Departure Regularization Banner */}
+            {checkInDate && todayEarlyReg && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50/90 p-4 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <Info className="h-5 w-5 shrink-0 text-sky-600 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-bold text-sky-900">
+                        Early Departure Regularization
+                      </p>
+                      <p className="mt-0.5 text-xs text-sky-800">
+                        Status: <span className="font-semibold">{todayEarlyReg.status.toUpperCase()}</span> · Reason: {todayEarlyReg.reason}
+                      </p>
+                      {todayEarlyReg.review_note && (
+                        <p className="mt-1 text-xs font-semibold text-sky-950 bg-sky-100 rounded px-2 py-0.5 inline-block">
+                          Admin Note: {todayEarlyReg.review_note}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <StatusBadge
+                    status={
+                      todayEarlyReg.status === 'approved'
+                        ? 'Approved'
+                        : todayEarlyReg.status === 'rejected'
+                          ? 'Rejected'
+                          : 'Pending'
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            {!isLoadingAttendance &&
+              !checkInDate &&
+              (accountRestrictionReason || !checkInEligibility.allowed) && (
+                <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs font-medium text-amber-800">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>{accountRestrictionReason ?? checkInEligibility.reason}</span>
+                </div>
               )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <span>
+                Policy:{' '}
+                {isPolicy2 ? (
+                  <>
+                    Check-in <span className="font-semibold text-navy-900">08:30–10:00 AM IST</span> · Required Elapsed Shift:{' '}
+                    <span className="font-semibold text-navy-900">7.0 hours</span> (incl. 1h lunch) · Late arrivals &amp; early departures require regularization.
+                  </>
+                ) : (
+                  <>
+                    Check-in <span className="font-semibold text-navy-900">10:00 AM–4:00 PM IST</span> · Before{' '}
+                    <span className="font-semibold text-navy-900">10:15 AM</span> = Present · At/after{' '}
+                    <span className="font-semibold text-navy-900">10:15 AM</span> = Late
+                  </>
+                )}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Live Clock + Today's Status & Net Working Hours Panel */}
-        <div className="lg:col-span-5 rounded-2xl bg-gradient-to-br from-navy-950 via-navy-900 to-violet-950 p-5 sm:p-7 text-white shadow-card flex flex-col justify-between gap-6">
+        <div className="lg:col-span-5 rounded-2xl bg-gradient-to-br from-navy-950 via-navy-900 to-[#291448] p-5 sm:p-7 text-white shadow-card flex flex-col justify-between gap-6">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
@@ -340,9 +784,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             </div>
           </div>
 
-          {/* Today's Status & Net Working Hours Breakdown */}
+          {/* Today's Status & Minimum Check-Out Breakdown */}
           <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4 space-y-4">
-            <div className="grid grid-cols-3 gap-2 text-center sm:text-left">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center sm:text-left">
               <div>
                 <p className="text-[11px] font-medium text-slate-300">Check In</p>
                 <p className="mt-1 text-sm font-bold tabular-nums text-white">
@@ -350,40 +794,72 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 </p>
                 {todayCheckInClassification && (
                   <p className="mt-0.5 text-[10px] font-semibold text-violet-300">
-                    {!checkOutDate
-                      ? `${todayCheckInClassification} · Incomplete until out`
-                      : todayCheckInClassification}
+                    {todayCheckInClassification}
                   </p>
                 )}
               </div>
+
               <div>
-                <p className="text-[11px] font-medium text-slate-300">Check Out</p>
-                <p className="mt-1 text-sm font-bold tabular-nums text-white">
-                  {checkOutDate ? formatIstShortTime(checkOutDate) : '-- : --'}
+                <p className="text-[11px] font-medium text-slate-300">
+                  {isPolicy2 ? 'Min Check-Out' : 'Check Out'}
                 </p>
+                <p className="mt-1 text-sm font-bold tabular-nums text-white">
+                  {checkOutDate
+                    ? formatIstShortTime(checkOutDate)
+                    : isPolicy2
+                      ? minCheckoutTimeLabel
+                      : '-- : --'}
+                </p>
+                {isPolicy2 && checkInDate && !checkOutDate && (
+                  <p className="mt-0.5 text-[10px] text-slate-400">7h elapsed</p>
+                )}
               </div>
+
               <div>
-                <p className="text-[11px] font-medium text-slate-300">Net Hours</p>
+                <p className="text-[11px] font-medium text-slate-300">
+                  {isPolicy2 ? 'Elapsed Time' : 'Net Hours'}
+                </p>
                 <p className="mt-1 text-sm font-bold tabular-nums text-violet-300">
                   {checkInDate
-                    ? completedNetMinutes !== null
-                      ? formatMinutesLabel(completedNetMinutes)
-                      : formatSecondsLabel(liveNetSeconds)
+                    ? isPolicy2
+                      ? formatSecondsLabel(liveElapsedSeconds)
+                      : completedNetMinutes !== null
+                        ? formatMinutesLabel(completedNetMinutes)
+                        : formatSecondsLabel(liveNetSeconds)
                     : '00h 00m 00s'}
                 </p>
+                {isPolicy2 && checkInDate && !checkOutDate && (
+                  <p className="mt-0.5 text-[10px] text-slate-400">
+                    {isCurrentlyEarly ? 'Shift in progress' : 'Shift fulfilled'}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <p className="text-[11px] font-medium text-slate-300">Status</p>
+                <p className="mt-1 text-sm font-bold text-white">
+                  {todayBadgeStatus}
+                </p>
+                {checkInDate && !checkOutDate && (
+                  <p className="mt-0.5 text-[10px] text-violet-300">Pending Out</p>
+                )}
               </div>
             </div>
 
             <div>
               <div className="flex items-center justify-between text-[11px] font-medium text-slate-300 mb-1.5">
-                <span>Daily Net Target: 5h (Excl. 1 PM–2 PM Lunch)</span>
+                <span>
+                  {isPolicy2
+                    ? `Elapsed Target: 7.0h (${requiredElapsedHours}h total, 60m lunch)`
+                    : 'Daily Net Target: 5h (Excl. 1 PM–2 PM Lunch)'}
+                </span>
                 <span className="tabular-nums font-semibold text-white">
                   {shiftProgressPct}%
                 </span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-violet-400 to-violet-300 transition-all duration-500"
+                  className="h-full rounded-full bg-gradient-to-r from-violet-400 to-[#FF6B62] transition-all duration-500"
                   style={{ width: `${Math.max(checkInDate ? 4 : 0, shiftProgressPct)}%` }}
                 />
               </div>
@@ -391,6 +867,27 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
         </div>
       </section>
+
+      {attendanceError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm text-rose-800"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+            <p className="font-medium">{attendanceError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onRefreshAttendance()}
+            disabled={isLoadingAttendance}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoadingAttendance ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* Monthly Attendance Summary */}
       <section aria-labelledby="monthly-summary-heading" className="space-y-4">
@@ -403,7 +900,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               Your Attendance Summary
             </h2>
             <p className="text-xs text-slate-500">
-              {formatIstMonthYear(now)} personal summary · Mon–Sat schedule (5h net/day) · Sample Data
+              {formatIstMonthYear(now)} personal summary · Mon–Sat schedule
             </p>
           </div>
           <div className="inline-flex items-center gap-2 self-start rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-700">
@@ -416,32 +913,118 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           <StatCard
             title="Days Present"
             value={monthlySummary.presentCount}
-            subtitle="Checked in before 10:15 AM"
+            subtitle={isPolicy2 ? 'On-time check-in (≤ 10:00 AM)' : 'Checked in before 10:15 AM'}
             icon={CheckCircle2}
             tone="emerald"
           />
           <StatCard
             title="Late Arrivals"
             value={monthlySummary.lateCount}
-            subtitle="Checked in at/after 10:15 AM"
+            subtitle={isPolicy2 ? 'Checked in after 10:00 AM' : 'Checked in at/after 10:15 AM'}
             icon={AlertCircle}
             tone="amber"
           />
           <StatCard
-            title="Leave / Absent"
-            value={`${monthlySummary.leaveCount} / ${monthlySummary.absentCount}`}
-            subtitle="Approved leave vs absent"
+            title="Half Day / Leave"
+            value={`${monthlySummary.halfDayCount} / ${monthlySummary.leaveCount}`}
+            subtitle="Half day shifts / approved leaves"
             icon={CalendarOff}
             tone="rose"
           />
           <StatCard
-            title="Net Working Hours"
+            title="Working Hours"
             value={monthlySummary.totalNetHoursLabel}
-            subtitle="Excluding 1 PM–2 PM lunch"
+            subtitle="Total tracked working hours"
             icon={Timer}
             tone="violet"
           />
         </div>
+      </section>
+
+      {/* Regularization Requests Section */}
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-card overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-navy-950">
+              Your Regularization Requests
+            </h2>
+            <p className="text-xs text-slate-500">
+              Track submitted regularizations and administrator review decisions
+            </p>
+          </div>
+
+          {checkInDate && (
+            <button
+              type="button"
+              onClick={() => handleOpenRegModal()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#54258B]/20 bg-[#54258B]/5 px-3 py-1.5 text-xs font-semibold text-[#54258B] hover:bg-[#54258B]/10 active:scale-95 transition-all"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>New Request</span>
+            </button>
+          )}
+        </div>
+
+        {regularizations.length === 0 ? (
+          <div className="px-6 py-10 text-center text-sm text-slate-500">
+            <Info className="mx-auto h-6 w-6 text-slate-400 mb-2" />
+            <p className="font-semibold text-slate-700">No regularization requests</p>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Any late check-in or early departure regularizations you submit will appear here.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="px-6 py-3.5">Date</th>
+                  <th className="px-6 py-3.5">Type</th>
+                  <th className="px-6 py-3.5">Reason</th>
+                  <th className="px-6 py-3.5">Status</th>
+                  <th className="px-6 py-3.5">Review Note</th>
+                  <th className="px-6 py-3.5">Reviewed At</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {regularizations.map((req) => (
+                  <tr key={req.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-6 py-4 whitespace-nowrap text-xs font-semibold text-navy-950">
+                      {req.created_at ? req.created_at.slice(0, 10) : '—'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-xs">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-100">
+                        {req.regularization_type === 'late_check_in'
+                          ? 'Late Check-in'
+                          : 'Early Departure'}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-xs text-slate-700 max-w-xs truncate" title={req.reason}>
+                      {req.reason}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <StatusBadge
+                        status={
+                          req.status === 'approved'
+                            ? 'Approved'
+                            : req.status === 'rejected'
+                              ? 'Rejected'
+                              : 'Pending'
+                        }
+                      />
+                    </td>
+                    <td className="px-6 py-4 text-xs text-slate-600">
+                      {req.review_note || '—'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-xs text-slate-500">
+                      {req.reviewed_at ? req.reviewed_at.slice(0, 16).replace('T', ' ') : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* Personal Recent Attendance History */}
@@ -452,13 +1035,24 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               Your Recent Attendance History
             </h2>
             <p className="text-xs text-slate-500">
-              Showing personal records for {employee.name} ({employee.id}) · {OFFICE_CONFIG.locationLabel} · Sample Data
+              Showing personal records for {employee.name} ({employee.id}) · {OFFICE_CONFIG.locationLabel}
             </p>
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => void onRefreshAttendance()}
+              disabled={isLoadingAttendance}
+              className="mr-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${isLoadingAttendance ? 'animate-spin text-violet-600' : ''}`}
+              />
+              <span>Refresh</span>
+            </button>
             <Filter className="h-3.5 w-3.5 text-slate-400 hidden sm:block mr-0.5" />
-            {(['All', 'Present', 'Late', 'Leave', 'Absent', 'Incomplete'] as const).map(
+            {(['All', 'Present', 'Late', 'Half Day', 'Incomplete'] as const).map(
               (status) => (
                 <button
                   key={status}
@@ -477,98 +1071,297 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
         </div>
 
-        {/* Desktop & Tablet Table */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <th className="px-6 py-3.5">Date</th>
-                <th className="px-6 py-3.5">Check In</th>
-                <th className="px-6 py-3.5">Check Out</th>
-                <th className="px-6 py-3.5">Net Hours (Excl. Lunch)</th>
-                <th className="px-6 py-3.5">Status</th>
-                <th className="px-6 py-3.5">Notes</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+        {isLoadingAttendance && ownHistory.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
+            <Loader2 className="h-7 w-7 animate-spin text-violet-600" />
+            <div>
+              <p className="text-sm font-semibold text-navy-950">
+                Loading your attendance history...
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Fetching records from Supabase.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Desktop & Tablet Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="px-6 py-3.5">Date</th>
+                    <th className="px-6 py-3.5">Check In</th>
+                    <th className="px-6 py-3.5">Check Out</th>
+                    <th className="px-6 py-3.5">Duration</th>
+                    <th className="px-6 py-3.5">Status</th>
+                    <th className="px-6 py-3.5">Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredHistory.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="hover:bg-slate-50/70 transition-colors"
+                    >
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <p className="font-semibold text-navy-950">{row.date}</p>
+                        <p className="text-xs text-slate-500">{row.dayLabel}</p>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap tabular-nums font-medium text-slate-700">
+                        {row.checkIn ?? '—'}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap tabular-nums font-medium text-slate-700">
+                        {row.checkOut ?? '—'}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap tabular-nums font-semibold text-navy-900">
+                        {row.workingHours}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <StatusBadge status={row.status} />
+                      </td>
+                      <td className="px-6 py-4 text-xs text-slate-500">{row.notes}</td>
+                    </tr>
+                  ))}
+                  {filteredHistory.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-6 py-10 text-center text-sm text-slate-500">
+                        {ownHistory.length === 0
+                          ? 'No attendance records found yet. Click Check In Now to log your shift.'
+                          : 'No personal attendance records match the selected filter.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card Stack */}
+            <div className="divide-y divide-slate-100 md:hidden">
               {filteredHistory.map((row) => (
-                <tr
-                  key={row.id}
-                  className="hover:bg-slate-50/70 transition-colors"
-                >
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <p className="font-semibold text-navy-950">{row.date}</p>
-                    <p className="text-xs text-slate-500">{row.dayLabel}</p>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap tabular-nums font-medium text-slate-700">
-                    {row.checkIn ?? '—'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap tabular-nums font-medium text-slate-700">
-                    {row.checkOut ?? '—'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap tabular-nums font-semibold text-navy-900">
-                    {row.workingHours}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
+                <div key={row.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-navy-950">{row.date}</p>
+                      <p className="text-xs text-slate-500">{row.dayLabel}</p>
+                    </div>
                     <StatusBadge status={row.status} />
-                  </td>
-                  <td className="px-6 py-4 text-xs text-slate-500">{row.notes}</td>
-                </tr>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-xs">
+                    <div>
+                      <p className="text-slate-400">In</p>
+                      <p className="mt-0.5 font-semibold tabular-nums text-navy-900">
+                        {row.checkIn ?? '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-400">Out</p>
+                      <p className="mt-0.5 font-semibold tabular-nums text-navy-900">
+                        {row.checkOut ?? '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-400">Duration</p>
+                      <p className="mt-0.5 font-semibold tabular-nums text-violet-700">
+                        {row.workingHours}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-500">{row.notes}</p>
+                </div>
               ))}
               {filteredHistory.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-6 py-10 text-center text-sm text-slate-500">
-                    No personal attendance records match the selected filter.
-                  </td>
-                </tr>
+                <div className="p-8 text-center text-sm text-slate-500">
+                  {ownHistory.length === 0
+                    ? 'No attendance records found yet. Click Check In Now to log your shift.'
+                    : 'No personal attendance records match the selected filter.'}
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile Card Stack */}
-        <div className="divide-y divide-slate-100 md:hidden">
-          {filteredHistory.map((row) => (
-            <div key={row.id} className="p-4 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-sm font-bold text-navy-950">{row.date}</p>
-                  <p className="text-xs text-slate-500">{row.dayLabel}</p>
-                </div>
-                <StatusBadge status={row.status} />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-xs">
-                <div>
-                  <p className="text-slate-400">In</p>
-                  <p className="mt-0.5 font-semibold tabular-nums text-navy-900">
-                    {row.checkIn ?? '—'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Out</p>
-                  <p className="mt-0.5 font-semibold tabular-nums text-navy-900">
-                    {row.checkOut ?? '—'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Net Hours</p>
-                  <p className="mt-0.5 font-semibold tabular-nums text-violet-700">
-                    {row.workingHours}
-                  </p>
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-500">{row.notes}</p>
             </div>
-          ))}
-          {filteredHistory.length === 0 && (
-            <div className="p-8 text-center text-sm text-slate-500">
-              No personal attendance records match this filter.
+          </>
+        )}
+      </section>
+
+      {/* Regularization Submission Modal */}
+      <Modal
+        open={isRegModalOpen}
+        onClose={() => setIsRegModalOpen(false)}
+        title="Submit Attendance Regularization"
+        subtitle="Request administrator approval for attendance timing regularizations."
+      >
+        <form onSubmit={handleSubmitRegForm} className="space-y-4 p-5 sm:p-6">
+          {regError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{regError}</span>
             </div>
           )}
-        </div>
-      </section>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+              Regularization Type
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setRegType('late_check_in')}
+                className={`rounded-xl border p-3 text-left text-xs font-semibold transition-all ${
+                  regType === 'late_check_in'
+                    ? 'border-[#54258B] bg-[#54258B]/5 text-[#54258B] ring-2 ring-[#54258B]/20'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Late Check-In
+                <span className="block text-[11px] font-normal text-slate-500 mt-0.5">
+                  Arrival after 10:00 AM IST
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRegType('early_departure')}
+                className={`rounded-xl border p-3 text-left text-xs font-semibold transition-all ${
+                  regType === 'early_departure'
+                    ? 'border-[#54258B] bg-[#54258B]/5 text-[#54258B] ring-2 ring-[#54258B]/20'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Early Departure
+                <span className="block text-[11px] font-normal text-slate-500 mt-0.5">
+                  Leaving before 7h elapsed
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {regType === 'early_departure' && (
+            <div>
+              <label
+                htmlFor="proposed-checkout"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+              >
+                Proposed Check-Out Time
+              </label>
+              <input
+                id="proposed-checkout"
+                type="time"
+                value={regProposedCheckout}
+                onChange={(e) => setRegProposedCheckout(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+              />
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="reg-reason"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+            >
+              Reason for Regularization (Required)
+            </label>
+            <textarea
+              id="reg-reason"
+              rows={3}
+              value={regReason}
+              onChange={(e) => setRegReason(e.target.value)}
+              placeholder="Provide a clear, detailed reason for administrator review (min 4 characters)..."
+              className="w-full rounded-xl border border-slate-200 p-3 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+            />
+            <p className="mt-1 text-right text-[11px] text-slate-400">
+              {regReason.trim().length} / 4 minimum characters
+            </p>
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setIsRegModalOpen(false)}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmittingRegularization || regReason.trim().length < 4}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#54258B] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#291448] disabled:opacity-50"
+            >
+              {isSubmittingRegularization && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>Submit Request</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Early Check-Out Confirmation Modal */}
+      <Modal
+        open={isEarlyCheckoutModalOpen}
+        onClose={() => setIsEarlyCheckoutModalOpen(false)}
+        title="Early Departure Regularization"
+        subtitle="Policy 2.0 requires completing a 7.0-hour elapsed shift."
+      >
+        <form onSubmit={handleConfirmEarlyCheckout} className="space-y-4 p-5 sm:p-6">
+          <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 space-y-1.5">
+            <p className="font-bold flex items-center gap-1.5 text-amber-950">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+              Minimum Check-Out Time Not Reached
+            </p>
+            <p>
+              Your minimum checkout time is{' '}
+              <span className="font-bold">{minCheckoutTimeLabel}</span> (7 hours total elapsed time).
+            </p>
+            <p className="text-amber-800">
+              To check out early at {formatIstShortTime(now)}, company policy requires submitting an early departure reason for administrator review.
+            </p>
+          </div>
+
+          {earlyCheckoutError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{earlyCheckoutError}</span>
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="early-reason"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+            >
+              Reason for Early Departure (Required)
+            </label>
+            <textarea
+              id="early-reason"
+              rows={3}
+              value={earlyCheckoutReason}
+              onChange={(e) => setEarlyCheckoutReason(e.target.value)}
+              placeholder="e.g. Doctor's appointment, family emergency, official site visit..."
+              className="w-full rounded-xl border border-slate-200 p-3 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+            />
+            <p className="mt-1 text-right text-[11px] text-slate-400">
+              {earlyCheckoutReason.trim().length} / 4 minimum characters
+            </p>
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setIsEarlyCheckoutModalOpen(false)}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Keep Working
+            </button>
+            <button
+              type="submit"
+              disabled={isCheckingOut || earlyCheckoutReason.trim().length < 4}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#54258B] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#291448] disabled:opacity-50"
+            >
+              {isCheckingOut && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>Submit &amp; Check Out</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

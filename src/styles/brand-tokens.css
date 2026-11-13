@@ -1,0 +1,104 @@
+/* Mentor Live brand tokens
+   Import once from the application's global stylesheet.
+   Visual tokens only: no application or business logic.
+*/
+
+:root {
+  /* Brand colours */
+  --ml-color-primary: #54258B;
+  --ml-color-primary-hover: #452071;
+  --ml-color-primary-pressed: #391B60;
+  --ml-color-deep-purple: #291448;
+  --ml-color-coral: #FF6B62;
+  --ml-color-lavender: #A77AD5;
+
+  /* Neutrals */
+  --ml-color-white: #FFFFFF;
+  --ml-color-background: #F7F4FA;
+  --ml-color-text: #242033;
+  --ml-color-text-secondary: #625D6B;
+  --ml-color-border: #E7DFEF;
+  --ml-color-lavender-soft: #F0E7F8;
+
+  /* Typography */
+  --ml-font-sans: "Poppins", "Noto Sans Malayalam", system-ui, sans-serif;
+  --ml-font-malayalam: "Noto Sans Malayalam", "Poppins", system-ui, sans-serif;
+  --ml-font-weight-regular: 400;
+  --ml-font-weight-medium: 500;
+  --ml-font-weight-semibold: 600;
+  --ml-font-weight-bold: 700;
+  --ml-font-weight-extrabold: 800;
+
+  --ml-font-size-xs: 0.75rem;   /* 12px */
+  --ml-font-size-sm: 0.875rem;  /* 14px */
+  --ml-font-size-base: 1rem;    /* 16px */
+  --ml-font-size-lg: 1.125rem;  /* 18px */
+  --ml-font-size-xl: 1.25rem;   /* 20px */
+  --ml-font-size-2xl: 1.5rem;   /* 24px */
+  --ml-font-size-3xl: 2rem;     /* 32px */
+  --ml-font-size-4xl: 2.5rem;   /* 40px */
+
+  --ml-line-height-tight: 1.15;
+  --ml-line-height-heading: 1.25;
+  --ml-line-height-body: 1.55;
+  --ml-line-height-malayalam: 1.7;
+
+  /* Spacing */
+  --ml-space-1: 4px;
+  --ml-space-2: 8px;
+  --ml-space-3: 12px;
+  --ml-space-4: 16px;
+  --ml-space-6: 24px;
+  --ml-space-8: 32px;
+  --ml-space-12: 48px;
+  --ml-space-16: 64px;
+  --ml-space-20: 80px;
+
+  /* Radius */
+  --ml-radius-sm: 8px;
+  --ml-radius-md: 10px;
+  --ml-radius-lg: 14px;
+  --ml-radius-xl: 18px;
+  --ml-radius-pill: 999px;
+
+  /* Shadows */
+  --ml-shadow-card: 0 2px 8px rgb(41 20 72 / 6%);
+  --ml-shadow-elevated: 0 8px 24px rgb(41 20 72 / 10%);
+  --ml-shadow-focus: 0 0 0 3px rgb(167 122 213 / 30%);
+
+  /* Layout */
+  --ml-container-width: 1200px;
+  --ml-container-wide: 1280px;
+  --ml-page-gutter: 24px;
+  --ml-header-height: 68px;
+  --ml-sidebar-width: 252px;
+  --ml-control-height: 46px;
+
+  /* Transitions */
+  --ml-transition-fast: 140ms ease;
+  --ml-transition-standard: 200ms ease;
+  --ml-transition-slow: 280ms ease;
+
+  /* Brand gradients */
+  --ml-gradient-brand: linear-gradient(120deg, #54258B 0%, #291448 100%);
+  --ml-gradient-lavender: linear-gradient(120deg, #F7F4FA 0%, #F0E7F8 100%);
+}
+
+/* Suggested semantic aliases */
+:root {
+  --ml-button-primary-bg: var(--ml-color-primary);
+  --ml-button-primary-hover: var(--ml-color-primary-hover);
+  --ml-button-primary-text: var(--ml-color-white);
+  --ml-surface-page: var(--ml-color-background);
+  --ml-surface-card: var(--ml-color-white);
+  --ml-text-primary: var(--ml-color-text);
+  --ml-text-muted: var(--ml-color-text-secondary);
+  --ml-border-default: var(--ml-color-border);
+}
+
+@media (max-width: 767px) {
+  :root {
+    --ml-page-gutter: 16px;
+    --ml-header-height: 60px;
+  }
+}

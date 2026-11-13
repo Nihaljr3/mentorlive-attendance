@@ -11,7 +11,8 @@ type BadgeVariant =
   | LeaveStatus
   | 'Checked In'
   | 'Completed'
-  | 'Not Checked In';
+  | 'Not Checked In'
+  | 'Rejected';
 
 interface StatusBadgeProps {
   status: BadgeVariant;
@@ -58,6 +59,12 @@ const STYLE_MAP: Record<
     dot: 'bg-amber-500',
     ring: 'ring-amber-200/80',
   },
+  'Half Day': {
+    bg: 'bg-orange-50',
+    text: 'text-orange-700',
+    dot: 'bg-orange-500',
+    ring: 'ring-orange-200/80',
+  },
   Pending: {
     bg: 'bg-amber-50',
     text: 'text-amber-700',
@@ -89,6 +96,12 @@ const STYLE_MAP: Record<
     ring: 'ring-rose-200/80',
   },
   Declined: {
+    bg: 'bg-rose-50',
+    text: 'text-rose-700',
+    dot: 'bg-rose-500',
+    ring: 'ring-rose-200/80',
+  },
+  Rejected: {
     bg: 'bg-rose-50',
     text: 'text-rose-700',
     dot: 'bg-rose-500',

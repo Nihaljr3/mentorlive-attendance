@@ -2,12 +2,19 @@ import type { AttendanceStatus } from '../types/attendance';
 
 // mentorLive Office Schedule Constants (Asia/Kolkata IST)
 export const OFFICE_TIMEZONE = 'Asia/Kolkata';
-export const OFFICE_OPEN_MINUTES = 10 * 60; // 10:00 AM
-export const LATE_CUTOFF_MINUTES = 10 * 60 + 15; // 10:15 AM
+export const OFFICE_OPEN_MINUTES = 10 * 60; // 10:00 AM (Legacy)
+export const LATE_CUTOFF_MINUTES = 10 * 60 + 15; // 10:15 AM (Legacy)
 export const LUNCH_START_MINUTES = 13 * 60; // 1:00 PM
 export const LUNCH_END_MINUTES = 14 * 60; // 2:00 PM
-export const OFFICE_CLOSE_MINUTES = 16 * 60; // 4:00 PM
-export const NET_TARGET_MINUTES = 5 * 60; // 5 hours net (10 AM - 4 PM minus 1 PM - 2 PM lunch)
+export const OFFICE_CLOSE_MINUTES = 16 * 60; // 4:00 PM (Legacy)
+export const NET_TARGET_MINUTES = 5 * 60; // 5 hours net (Legacy)
+
+// Policy 2.0 Constants (Effective 2026-11-14)
+export const POLICY_2_EFFECTIVE_DATE = '2026-11-14';
+export const POLICY_2_EARLIEST_CHECK_IN_MINUTES = 8 * 60 + 30; // 08:30 AM
+export const POLICY_2_DEADLINE_MINUTES = 10 * 60; // 10:00 AM
+export const POLICY_2_REQUIRED_ELAPSED_HOURS = 7.0; // 7h elapsed (incl. 1h lunch)
+export const POLICY_2_NET_TARGET_MINUTES = 6 * 60; // 6h net target
 
 export interface IstDateParts {
   year: number;
@@ -353,18 +360,138 @@ export function getIstMinutesFromDate(date: Date): number {
   return getIstDateParts(date).totalMinutes;
 }
 
+export function isPolicy2Active(
+  dateOrIso: Date | string,
+  policyEffectiveDate: string = POLICY_2_EFFECTIVE_DATE
+): boolean {
+  const iso =
+    typeof dateOrIso === 'string'
+      ? dateOrIso.slice(0, 10)
+      : formatIstIsoDate(dateOrIso);
+  return iso >= policyEffectiveDate;
+}
+
+export function calculateMinimumCheckoutDate(
+  checkInDate: Date,
+  requiredElapsedHours: number = POLICY_2_REQUIRED_ELAPSED_HOURS
+): Date {
+  return new Date(checkInDate.getTime() + requiredElapsedHours * 3600 * 1000);
+}
+
+export function isEarlyCheckoutDate(
+  checkInDate: Date,
+  checkOutDate: Date,
+  requiredElapsedHours: number = POLICY_2_REQUIRED_ELAPSED_HOURS
+): boolean {
+  const elapsedMs = checkOutDate.getTime() - checkInDate.getTime();
+  return elapsedMs < requiredElapsedHours * 3600 * 1000;
+}
+
 /**
  * Classify Check-In status per mentorLive rules:
- * - Before 10:15 AM => Present
- * - At or after 10:15 AM => Late
+ * - Before 10:15 AM => Present (Legacy)
+ * - At or after 10:15 AM => Late (Legacy)
  */
 export function classifyCheckInStatus(checkInMinutes: number): 'Present' | 'Late' {
   return checkInMinutes < LATE_CUTOFF_MINUTES ? 'Present' : 'Late';
 }
 
 export function classifyCheckInDate(date: Date): 'Present' | 'Late' {
+  const isP2 = isPolicy2Active(date);
   const { totalSeconds } = getIstDateParts(date);
+  if (isP2) {
+    // Under Policy 2.0: normal deadline is 10:00:00 IST (36000 seconds)
+    return totalSeconds <= POLICY_2_DEADLINE_MINUTES * 60 ? 'Present' : 'Late';
+  }
   return totalSeconds < LATE_CUTOFF_MINUTES * 60 ? 'Present' : 'Late';
+}
+
+export function classifyCheckInDateWithPolicy(
+  date: Date,
+  policyEffectiveDate: string = POLICY_2_EFFECTIVE_DATE,
+  deadlineMinutes: number = POLICY_2_DEADLINE_MINUTES
+): 'Present' | 'Late' {
+  const isP2 = isPolicy2Active(date, policyEffectiveDate);
+  const { totalSeconds } = getIstDateParts(date);
+  if (isP2) {
+    return totalSeconds <= deadlineMinutes * 60 ? 'Present' : 'Late';
+  }
+  return totalSeconds < LATE_CUTOFF_MINUTES * 60 ? 'Present' : 'Late';
+}
+
+export function getPolicyAwareCheckInEligibility(
+  date: Date,
+  effectiveDate: string = POLICY_2_EFFECTIVE_DATE,
+  earliestMinutes: number = POLICY_2_EARLIEST_CHECK_IN_MINUTES,
+  deadlineMinutes: number = POLICY_2_DEADLINE_MINUTES
+): CheckInEligibility {
+  const ist = getIstDateParts(date);
+
+  if (ist.isSunday) {
+    return {
+      allowed: false,
+      code: 'SUNDAY',
+      reason: 'Sunday is a weekly holiday. Check-in is disabled.',
+    };
+  }
+
+  const isP2 = isPolicy2Active(date, effectiveDate);
+
+  if (isP2) {
+    if (ist.totalSeconds < earliestMinutes * 60) {
+      const h = Math.floor(earliestMinutes / 60);
+      const m = earliestMinutes % 60;
+      const timeStr = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} AM IST`;
+      return {
+        allowed: false,
+        code: 'BEFORE_OPEN',
+        reason: `Earliest check-in is ${timeStr}. Check-in is not open yet.`,
+      };
+    }
+
+    if (ist.totalSeconds > 20 * 3600) {
+      return {
+        allowed: false,
+        code: 'AFTER_CLOSE',
+        reason: 'Office check-in hours have ended for today.',
+      };
+    }
+
+    const isPresentWindow = ist.totalSeconds <= deadlineMinutes * 60;
+    return {
+      allowed: true,
+      code: 'OK',
+      reason: isPresentWindow
+        ? 'Within on-time window (At or before 10:00 AM IST = Present).'
+        : 'Late arrival window (Check-in after 10:00 AM requires late regularization).',
+    };
+  }
+
+  // Legacy rules (< 2026-11-14)
+  if (ist.totalSeconds < OFFICE_OPEN_MINUTES * 60) {
+    return {
+      allowed: false,
+      code: 'BEFORE_OPEN',
+      reason: 'Office opens at 10:00 AM IST. Check-in is not open yet.',
+    };
+  }
+
+  if (ist.totalSeconds > OFFICE_CLOSE_MINUTES * 60) {
+    return {
+      allowed: false,
+      code: 'AFTER_CLOSE',
+      reason: 'Office closed at 4:00 PM IST. New check-ins are closed for today.',
+    };
+  }
+
+  const isPresentWindow = ist.totalSeconds < LATE_CUTOFF_MINUTES * 60;
+  return {
+    allowed: true,
+    code: 'OK',
+    reason: isPresentWindow
+      ? 'Within on-time window (Before 10:15 AM IST = Present).'
+      : 'Late arrival window (At or after 10:15 AM IST = Late).',
+  };
 }
 
 /**
