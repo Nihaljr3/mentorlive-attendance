@@ -113,6 +113,12 @@ const STYLE_MAP: Record<
     dot: 'bg-slate-400',
     ring: 'ring-slate-200',
   },
+  Cancelled: {
+    bg: 'bg-slate-100',
+    text: 'text-slate-600',
+    dot: 'bg-slate-400',
+    ring: 'ring-slate-200',
+  },
   'Not Checked In': {
     bg: 'bg-slate-100',
     text: 'text-slate-600',

@@ -15,7 +15,7 @@ export type AttendanceStatus =
   | 'Incomplete'
   | 'Half Day';
 
-export type AttendanceDbStatus = 'present' | 'late' | 'incomplete' | 'half_day';
+export type AttendanceDbStatus = 'present' | 'late' | 'incomplete' | 'half_day' | 'leave';
 
 export type RegularizationType = 'late_check_in' | 'early_departure';
 
@@ -118,16 +118,26 @@ export interface AttendanceAuditEntry {
   reason: string;
 }
 
-export type LeaveStatus = 'Pending' | 'Approved' | 'Declined';
+export type LeaveStatus =
+  | 'Pending'
+  | 'Approved'
+  | 'Rejected'
+  | 'Cancelled'
+  | 'Declined';
+
+export type LeaveDbStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
 
 export type LeaveType =
-  | 'Annual Leave'
-  | 'Sick Leave'
   | 'Casual Leave'
-  | 'Emergency Leave';
+  | 'Sick Leave'
+  | 'Annual Leave'
+  | 'Emergency Leave'
+  | 'Unpaid Leave'
+  | 'Unspecified';
 
 export interface LeaveRequest {
   id: string;
+  userId?: string;
   employeeId: string;
   employeeName: string;
   department: Department;
@@ -138,7 +148,26 @@ export interface LeaveRequest {
   reason: string;
   status: LeaveStatus;
   submittedAt: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  adminComment?: string | null;
+  documentUrl?: string | null;
   avatarColor: string;
+}
+
+export interface CompanyHoliday {
+  id: string;
+  holiday_date: string;
+  holiday_name: string;
+}
+
+export interface SubmitLeavePayload {
+  leave_type: LeaveType;
+  start_date: string;
+  end_date: string;
+  reason: string;
+  working_days: number;
+  document_url?: string | null;
 }
 
 export interface AttendanceSettings {

@@ -4,9 +4,15 @@ import type {
   AttendanceRecordRow,
   AttendanceSettings,
   AttendanceStatus,
+  CompanyHoliday,
+  Department,
   EmployeeHistoryRecord,
+  LeaveRequest,
+  LeaveStatus,
+  LeaveType,
   RegularizationRequest,
   RegularizationType,
+  SubmitLeavePayload,
   UserRole,
 } from '../types/attendance';
 import { DEFAULT_SETTINGS, OFFICE_CONFIG } from '../data/mockData';
@@ -420,6 +426,7 @@ export function mapDbStatusToUiStatus(status: AttendanceDbStatus): AttendanceSta
   if (status === 'present') return 'Present';
   if (status === 'late') return 'Late';
   if (status === 'half_day') return 'Half Day';
+  if (status === 'leave') return 'Leave';
   return 'Incomplete';
 }
 
@@ -462,7 +469,10 @@ export function mapAttendanceRowToHistory(
 
   const uiStatus = mapDbStatusToUiStatus(row.status);
   let notes = `${OFFICE_CONFIG.locationLabel}`;
-  if (validCheckIn && validCheckOut) {
+  if (row.status === 'leave') {
+    workingHours = '—';
+    notes = `${OFFICE_CONFIG.locationLabel} · Approved Leave`;
+  } else if (validCheckIn && validCheckOut) {
     notes = `${OFFICE_CONFIG.locationLabel} · Lunch 1 PM–2 PM excluded`;
   } else if (validCheckIn) {
     const arrival = classifyCheckInDate(validCheckIn);
@@ -908,5 +918,374 @@ export async function fetchAttendanceHistoryRange(
     .filter((r): r is AttendanceRecordRow => r !== null);
 
   return { ok: true, data: rows };
+}
+
+const AVATAR_COLORS = [
+  'bg-violet-600',
+  'bg-emerald-600',
+  'bg-sky-600',
+  'bg-amber-600',
+  'bg-rose-600',
+  'bg-indigo-600',
+];
+
+function getAvatarColor(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash << 5) - hash + id.charCodeAt(i);
+    hash |= 0;
+  }
+  const idx = Math.abs(hash) % AVATAR_COLORS.length;
+  return AVATAR_COLORS[idx] || 'bg-violet-600';
+}
+
+function mapDbLeaveStatusToUi(status: string): LeaveStatus {
+  if (status === 'approved') return 'Approved';
+  if (status === 'rejected') return 'Rejected';
+  if (status === 'cancelled') return 'Cancelled';
+  return 'Pending';
+}
+
+export async function fetchCompanyHolidays(): Promise<
+  AttendanceServiceResult<CompanyHoliday[]>
+> {
+  const { data, error } = await supabase
+    .from('holidays')
+    .select('id, holiday_date, holiday_name')
+    .order('holiday_date', { ascending: true });
+
+  if (error) {
+    return { ok: false, error: error.message || 'Unable to fetch company holidays.' };
+  }
+
+  const holidays = (data as unknown as CompanyHoliday[]) || [];
+  return { ok: true, data: holidays };
+}
+
+export async function fetchOwnLeaveRequests(
+  userId: string
+): Promise<AttendanceServiceResult<LeaveRequest[]>> {
+  const authCheck = await verifyActiveAuthenticatedUser();
+  if (!authCheck.ok) {
+    return { ok: false, error: authCheck.error };
+  }
+
+  const targetUserId = authCheck.role === 'admin' ? userId : authCheck.userId;
+
+  const { data, error } = await supabase
+    .from('leave_requests')
+    .select(`
+      id, user_id, start_date, end_date, reason, status,
+      reviewed_by, reviewed_at, admin_comment, created_at,
+      leave_type, working_days, document_url
+    `)
+    .eq('user_id', targetUserId)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    return { ok: false, error: error.message || 'Unable to load leave requests.' };
+  }
+
+  interface RawLeaveRow {
+    id: string;
+    user_id: string;
+    start_date: string;
+    end_date: string;
+    reason: string;
+    status: string;
+    reviewed_by?: string | null;
+    reviewed_at?: string | null;
+    admin_comment?: string | null;
+    created_at: string;
+    leave_type?: string | null;
+    working_days?: number | string | null;
+    document_url?: string | null;
+  }
+
+  const rawRows = (Array.isArray(data) ? data : []) as unknown as RawLeaveRow[];
+  const list: LeaveRequest[] = rawRows.map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    employeeId: '',
+    employeeName: '',
+    department: 'Engineering',
+    leaveType: (r.leave_type as LeaveType) || 'Unspecified',
+    startDate: r.start_date,
+    endDate: r.end_date,
+    days: Number(r.working_days) || 1,
+    reason: r.reason,
+    status: mapDbLeaveStatusToUi(r.status),
+    submittedAt: r.created_at,
+    reviewedBy: r.reviewed_by,
+    reviewedAt: r.reviewed_at,
+    adminComment: r.admin_comment,
+    documentUrl: r.document_url,
+    avatarColor: getAvatarColor(r.user_id),
+  }));
+
+  return { ok: true, data: list };
+}
+
+export async function fetchAllLeaveRequests(): Promise<
+  AttendanceServiceResult<LeaveRequest[]>
+> {
+  const authCheck = await verifyActiveAuthenticatedUser();
+  if (!authCheck.ok) {
+    return { ok: false, error: authCheck.error };
+  }
+  if (authCheck.role !== 'admin') {
+    return {
+      ok: false,
+      error: 'Administrator privileges are required to view all leave requests.',
+    };
+  }
+
+  const [leaveResult, profilesResult] = await Promise.all([
+    supabase
+      .from('leave_requests')
+      .select(`
+        id, user_id, start_date, end_date, reason, status,
+        reviewed_by, reviewed_at, admin_comment, created_at,
+        leave_type, working_days, document_url
+      `)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('profiles')
+      .select('id, employee_code, full_name, department'),
+  ]);
+
+  if (leaveResult.error) {
+    return {
+      ok: false,
+      error: leaveResult.error.message || 'Unable to load leave requests.',
+    };
+  }
+
+  const profileMap = new Map<
+    string,
+    { employee_code: string; full_name: string; department: Department }
+  >();
+  if (Array.isArray(profilesResult.data)) {
+    for (const p of profilesResult.data) {
+      if (p.id) {
+        profileMap.set(p.id, {
+          employee_code: p.employee_code || '',
+          full_name: p.full_name || '',
+          department: (p.department as Department) || 'Engineering',
+        });
+      }
+    }
+  }
+
+  interface RawLeaveRow {
+    id: string;
+    user_id: string;
+    start_date: string;
+    end_date: string;
+    reason: string;
+    status: string;
+    reviewed_by?: string | null;
+    reviewed_at?: string | null;
+    admin_comment?: string | null;
+    created_at: string;
+    leave_type?: string | null;
+    working_days?: number | string | null;
+    document_url?: string | null;
+  }
+
+  const rawRows = (Array.isArray(leaveResult.data) ? leaveResult.data : []) as unknown as RawLeaveRow[];
+  const list: LeaveRequest[] = rawRows.map((r) => {
+    const prof = profileMap.get(r.user_id);
+    return {
+      id: r.id,
+      userId: r.user_id,
+      employeeId: prof?.employee_code || '',
+      employeeName: prof?.full_name || 'Employee',
+      department: prof?.department || 'Engineering',
+      leaveType: (r.leave_type as LeaveType) || 'Unspecified',
+      startDate: r.start_date,
+      endDate: r.end_date,
+      days: Number(r.working_days) || 1,
+      reason: r.reason,
+      status: mapDbLeaveStatusToUi(r.status),
+      submittedAt: r.created_at,
+      reviewedBy: r.reviewed_by,
+      reviewedAt: r.reviewed_at,
+      adminComment: r.admin_comment,
+      documentUrl: r.document_url,
+      avatarColor: getAvatarColor(r.user_id),
+    };
+  });
+
+  return { ok: true, data: list };
+}
+
+export async function submitLeaveRequest(
+  payload: SubmitLeavePayload
+): Promise<AttendanceServiceResult<LeaveRequest>> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      error: 'Internet connection required to submit leave request.',
+    };
+  }
+
+  const authCheck = await verifyActiveAuthenticatedUser();
+  if (!authCheck.ok) {
+    return { ok: false, error: authCheck.error };
+  }
+
+  if (!payload.start_date || !payload.end_date) {
+    return { ok: false, error: 'Start date and end date are required.' };
+  }
+
+  if (payload.end_date < payload.start_date) {
+    return { ok: false, error: 'End date cannot be earlier than start date.' };
+  }
+
+  const trimmedReason = payload.reason.trim();
+  if (trimmedReason.length < 4) {
+    return {
+      ok: false,
+      error: 'Please provide a reason of at least 4 characters.',
+    };
+  }
+
+  const workingDays = Number(payload.working_days);
+  if (Number.isNaN(workingDays) || workingDays <= 0) {
+    return {
+      ok: false,
+      error: 'Selected date range contains 0 working days.',
+    };
+  }
+
+  const { data, error } = await supabase
+    .from('leave_requests')
+    .insert({
+      user_id: authCheck.userId,
+      leave_type: payload.leave_type,
+      start_date: payload.start_date,
+      end_date: payload.end_date,
+      reason: trimmedReason,
+      working_days: workingDays,
+      document_url: payload.document_url || null,
+      status: 'pending',
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    if (
+      error.code === '23P01' ||
+      error.message.toLowerCase().includes('overlapping') ||
+      error.message.toLowerCase().includes('no_overlapping_active_leaves')
+    ) {
+      return {
+        ok: false,
+        error:
+          'You already have an active (pending or approved) leave request overlapping with these dates.',
+      };
+    }
+    return {
+      ok: false,
+      error: error.message || 'Unable to submit leave request.',
+    };
+  }
+
+  const row = data as {
+    id: string;
+    user_id: string;
+    start_date: string;
+    end_date: string;
+    reason: string;
+    status: string;
+    leave_type?: string | null;
+    working_days?: number | string | null;
+    created_at: string;
+  };
+
+  const formatted: LeaveRequest = {
+    id: row.id,
+    userId: row.user_id,
+    employeeId: '',
+    employeeName: '',
+    department: 'Engineering',
+    leaveType: (row.leave_type as LeaveType) || payload.leave_type,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    days: Number(row.working_days) || workingDays,
+    reason: row.reason,
+    status: 'Pending',
+    submittedAt: row.created_at,
+    avatarColor: getAvatarColor(row.user_id),
+  };
+
+  return { ok: true, data: formatted };
+}
+
+export async function cancelLeaveRequest(
+  requestId: string
+): Promise<AttendanceServiceResult<void>> {
+  const authCheck = await verifyActiveAuthenticatedUser();
+  if (!authCheck.ok) {
+    return { ok: false, error: authCheck.error };
+  }
+
+  const { error } = await supabase.rpc('cancel_leave_request', {
+    p_request_id: requestId,
+    p_user_id: authCheck.userId,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Unable to cancel leave request.',
+    };
+  }
+
+  return { ok: true, data: undefined };
+}
+
+export async function reviewLeaveRequest(payload: {
+  requestId: string;
+  decision: 'approved' | 'rejected';
+  adminComment?: string;
+}): Promise<AttendanceServiceResult<void>> {
+  const authCheck = await verifyActiveAuthenticatedUser();
+  if (!authCheck.ok) {
+    return { ok: false, error: authCheck.error };
+  }
+  if (authCheck.role !== 'admin') {
+    return {
+      ok: false,
+      error: 'Administrator privileges are required to review leave requests.',
+    };
+  }
+
+  if (
+    payload.decision === 'rejected' &&
+    (!payload.adminComment || payload.adminComment.trim().length < 4)
+  ) {
+    return {
+      ok: false,
+      error: 'A mandatory rejection reason of at least 4 characters is required.',
+    };
+  }
+
+  const { error } = await supabase.rpc('review_leave_request', {
+    p_request_id: payload.requestId,
+    p_decision: payload.decision,
+    p_admin_comment: payload.adminComment ? payload.adminComment.trim() : null,
+    p_reviewer_id: authCheck.userId,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Database leave review operation failed.',
+    };
+  }
+
+  return { ok: true, data: undefined };
 }
 

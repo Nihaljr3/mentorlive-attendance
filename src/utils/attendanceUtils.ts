@@ -577,3 +577,76 @@ export function deriveStatusFromTimes(
   if (!checkOutStr) return 'Incomplete';
   return classifyCheckInStatus(inMin);
 }
+
+/**
+ * Calculate working days between two ISO date strings (inclusive),
+ * excluding weekly holidays (e.g. 0 = Sunday) and registered public holidays.
+ */
+export function calculateWorkingDays(
+  startDateStr: string,
+  endDateStr: string,
+  holidays: (string | { holiday_date: string })[] = [],
+  weeklyHolidayIndex: number | string = 0
+): number {
+  if (!startDateStr || !endDateStr) return 0;
+  if (endDateStr < startDateStr) return 0;
+
+  const start = new Date(`${startDateStr}T00:00:00Z`);
+  const end = new Date(`${endDateStr}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
+
+  let targetWeeklyHoliday = 0;
+  if (typeof weeklyHolidayIndex === 'number') {
+    targetWeeklyHoliday = weeklyHolidayIndex;
+  } else if (typeof weeklyHolidayIndex === 'string') {
+    const lower = weeklyHolidayIndex.trim().toLowerCase();
+    if (lower === 'sunday' || lower === 'sun') targetWeeklyHoliday = 0;
+    else if (lower === 'monday' || lower === 'mon') targetWeeklyHoliday = 1;
+    else if (lower === 'tuesday' || lower === 'tue') targetWeeklyHoliday = 2;
+    else if (lower === 'wednesday' || lower === 'wed') targetWeeklyHoliday = 3;
+    else if (lower === 'thursday' || lower === 'thu') targetWeeklyHoliday = 4;
+    else if (lower === 'friday' || lower === 'fri') targetWeeklyHoliday = 5;
+    else if (lower === 'saturday' || lower === 'sat') targetWeeklyHoliday = 6;
+    else {
+      const parsed = parseInt(weeklyHolidayIndex, 10);
+      targetWeeklyHoliday = Number.isNaN(parsed) ? 0 : parsed;
+    }
+  }
+
+  const holidayDateSet = new Set(
+    holidays.map((h) => (typeof h === 'string' ? h : h.holiday_date))
+  );
+
+  let count = 0;
+  const cur = new Date(start.getTime());
+
+  while (cur.getTime() <= end.getTime()) {
+    const dayOfWeek = cur.getUTCDay();
+    const isoDate = cur.toISOString().slice(0, 10);
+
+    const isWeeklyHoliday = dayOfWeek === targetWeeklyHoliday;
+    const isPublicHoliday = holidayDateSet.has(isoDate);
+
+    if (!isWeeklyHoliday && !isPublicHoliday) {
+      count++;
+    }
+
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+
+  return count;
+}
+
+/**
+ * Check if two date ranges [startA, endA] and [startB, endB] overlap.
+ */
+export function isDateRangeOverlapping(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string
+): boolean {
+  if (!startA || !endA || !startB || !endB) return false;
+  return startA <= endB && startB <= endA;
+}
+

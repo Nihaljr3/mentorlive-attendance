@@ -5,6 +5,7 @@ import type {
   AttendanceAuditEntry,
   AttendanceRecordRow,
   AttendanceSettings,
+  CompanyHoliday,
   Department,
   Employee,
   EmployeeHistoryRecord,
@@ -12,6 +13,7 @@ import type {
   LeaveStatus,
   RegularizationRequest,
   RegularizationType,
+  SubmitLeavePayload,
   ToastItem,
   TodayAttendanceRecord,
   UserRole,
@@ -19,7 +21,6 @@ import type {
 import {
   DEFAULT_SETTINGS,
   createInitialAuditHistory,
-  createInitialLeaveRequests,
 } from './data/mockData';
 import {
   createEmployeeAccount,
@@ -33,16 +34,22 @@ import {
 } from './utils/employeeService';
 import {
   calculateNetWorkingMinutesFromDates,
+  cancelLeaveRequest,
+  fetchAllLeaveRequests,
   fetchAllRegularizations,
+  fetchCompanyHolidays,
   fetchEmployeeRegularizations,
   fetchOfficeSettings,
   fetchOwnAttendanceRecords,
+  fetchOwnLeaveRequests,
   fetchTodayAllAttendance,
   mapAttendanceRowToHistory,
   mapDbStatusToUiStatus,
   performCheckIn,
   performCheckOut,
+  reviewLeaveRequest,
   reviewRegularization,
+  submitLeaveRequest,
   submitRegularization,
   updateOfficeSettings,
 } from './utils/attendanceService';
@@ -521,9 +528,13 @@ export function App() {
   const [auditHistory, setAuditHistory] = useState<AttendanceAuditEntry[]>(
     () => createInitialAuditHistory()
   );
-  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>(
-    () => createInitialLeaveRequests()
-  );
+  const [adminLeaveRequests, setAdminLeaveRequests] = useState<LeaveRequest[]>([]);
+  const [employeeLeaveRequests, setEmployeeLeaveRequests] = useState<LeaveRequest[]>([]);
+  const [companyHolidays, setCompanyHolidays] = useState<CompanyHoliday[]>([]);
+  const [isSubmittingLeave, setIsSubmittingLeave] = useState(false);
+  const [isCancellingLeave, setIsCancellingLeave] = useState(false);
+  const [isReviewingLeave, setIsReviewingLeave] = useState(false);
+  const [isLoadingLeaves, setIsLoadingLeaves] = useState(false);
   const [settings, setSettings] = useState<AttendanceSettings>(DEFAULT_SETTINGS);
   const [employeeRegularizations, setEmployeeRegularizations] = useState<RegularizationRequest[]>([]);
   const [adminRegularizations, setAdminRegularizations] = useState<RegularizationRequest[]>([]);
@@ -577,6 +588,9 @@ export function App() {
     setAdminCorrectionOverrides({});
     setEmployeeRegularizations([]);
     setAdminRegularizations([]);
+    setAdminLeaveRequests([]);
+    setEmployeeLeaveRequests([]);
+    setCompanyHolidays([]);
   }, []);
 
   const verifyAuthenticatedSession = useCallback(
@@ -1231,8 +1245,8 @@ export function App() {
   }, [directoryProfiles, adminTodayAttendanceRows, isTodaySunday, adminCorrectionOverrides]);
 
   const pendingLeavesCount = useMemo(
-    () => leaveRequests.filter((req) => req.status === 'Pending').length,
-    [leaveRequests]
+    () => adminLeaveRequests.filter((req) => req.status === 'Pending').length,
+    [adminLeaveRequests]
   );
 
   const handleAuthenticated = useCallback(async (): Promise<LoginVerificationResult> => {
@@ -1301,6 +1315,38 @@ export function App() {
     const result = await fetchAllRegularizations();
     if (result.ok) {
       setAdminRegularizations(result.data);
+    }
+  }, []);
+
+  const handleRefreshOwnLeaves = useCallback(async () => {
+    if (!verifiedProfile?.id) return;
+    const [leavesResult, holidaysResult] = await Promise.all([
+      fetchOwnLeaveRequests(verifiedProfile.id),
+      fetchCompanyHolidays(),
+    ]);
+    if (leavesResult.ok) {
+      setEmployeeLeaveRequests(leavesResult.data);
+    }
+    if (holidaysResult.ok) {
+      setCompanyHolidays(holidaysResult.data);
+    }
+  }, [verifiedProfile]);
+
+  const handleRefreshAdminLeaves = useCallback(async () => {
+    setIsLoadingLeaves(true);
+    try {
+      const [leavesResult, holidaysResult] = await Promise.all([
+        fetchAllLeaveRequests(),
+        fetchCompanyHolidays(),
+      ]);
+      if (leavesResult.ok) {
+        setAdminLeaveRequests(leavesResult.data);
+      }
+      if (holidaysResult.ok) {
+        setCompanyHolidays(holidaysResult.data);
+      }
+    } finally {
+      setIsLoadingLeaves(false);
     }
   }, []);
 
@@ -1563,8 +1609,131 @@ export function App() {
     );
   };
 
+  const handleEmployeeSubmitLeave = useCallback(
+    async (payload: SubmitLeavePayload): Promise<boolean> => {
+      setIsSubmittingLeave(true);
+      try {
+        const result = await submitLeaveRequest(payload);
+        if (!result.ok) {
+          pushToast('Leave submission failed', result.error, 'warning');
+          return false;
+        }
+
+        setEmployeeLeaveRequests((prev) => [
+          result.data,
+          ...prev.filter((r) => r.id !== result.data.id),
+        ]);
+        pushToast(
+          'Leave application submitted',
+          `Your ${payload.leave_type} request (${payload.working_days} working day${payload.working_days === 1 ? '' : 's'}) has been submitted for admin approval.`,
+          'success'
+        );
+        return true;
+      } finally {
+        setIsSubmittingLeave(false);
+      }
+    },
+    [pushToast]
+  );
+
+  const handleEmployeeCancelLeave = useCallback(
+    async (requestId: string): Promise<boolean> => {
+      setIsCancellingLeave(true);
+      try {
+        const result = await cancelLeaveRequest(requestId);
+        if (!result.ok) {
+          pushToast('Cancellation failed', result.error, 'warning');
+          return false;
+        }
+
+        setEmployeeLeaveRequests((prev) =>
+          prev.map((r) => (r.id === requestId ? { ...r, status: 'Cancelled' } : r))
+        );
+        pushToast('Leave request cancelled', 'Your pending leave request has been cancelled.', 'info');
+        return true;
+      } finally {
+        setIsCancellingLeave(false);
+      }
+    },
+    [pushToast]
+  );
+
+  const handleAdminReviewLeave = useCallback(
+    async (
+      requestId: string,
+      decision: 'approved' | 'rejected',
+      adminComment?: string
+    ): Promise<boolean> => {
+      setIsReviewingLeave(true);
+      try {
+        const result = await reviewLeaveRequest({
+          requestId,
+          decision,
+          adminComment,
+        });
+
+        if (!result.ok) {
+          pushToast('Review failed', result.error, 'warning');
+          return false;
+        }
+
+        setAdminLeaveRequests((prev) =>
+          prev.map((r) =>
+            r.id === requestId
+              ? {
+                  ...r,
+                  status: decision === 'approved' ? 'Approved' : 'Rejected',
+                  reviewedBy: verifiedProfile?.full_name,
+                  reviewedAt: new Date().toISOString(),
+                  adminComment: adminComment || r.adminComment,
+                }
+              : r
+          )
+        );
+
+        if (decision === 'approved') {
+          const attResult = await fetchTodayAllAttendance(todayIstDate);
+          if (attResult.ok) {
+            setAdminTodayAttendanceRows(attResult.data);
+          }
+        }
+
+        if (verifiedProfile) {
+          const targetReq = adminLeaveRequests.find((r) => r.id === requestId);
+          const auditEntry: AttendanceAuditEntry = {
+            id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            timestampIst: formatIstShortTime(new Date()),
+            adminName: verifiedProfile.full_name,
+            adminEmail: verifiedProfile.email,
+            employeeId: targetReq?.employeeId || 'Employee',
+            employeeName: targetReq?.employeeName || 'Employee',
+            previousStatus: 'Absent',
+            newStatus: decision === 'approved' ? 'Leave' : 'Absent',
+            previousCheckIn: null,
+            newCheckIn: null,
+            previousCheckOut: null,
+            newCheckOut: null,
+            reason: `Leave ${decision}: ${adminComment || targetReq?.reason || 'Administrator review decision'}`,
+          };
+          setAuditHistory((prev) => [auditEntry, ...prev]);
+        }
+
+        pushToast(
+          `Leave request ${decision === 'approved' ? 'Approved' : 'Rejected'}`,
+          `Decision saved${decision === 'approved' ? ' and attendance marked as Leave' : ''}.`,
+          decision === 'approved' ? 'success' : 'info'
+        );
+
+        return true;
+      } finally {
+        setIsReviewingLeave(false);
+      }
+    },
+    [adminLeaveRequests, verifiedProfile, todayIstDate, pushToast]
+  );
+
   const handleUpdateLeaveStatus = (requestId: string, nextStatus: LeaveStatus) => {
-    setLeaveRequests((prev) =>
+    setAdminLeaveRequests((prev) =>
       prev.map((req) =>
         req.id === requestId ? { ...req, status: nextStatus } : req
       )
@@ -1572,8 +1741,8 @@ export function App() {
 
     pushToast(
       `Leave request ${nextStatus.toLowerCase()}`,
-      `Request ${requestId} has been ${nextStatus.toLowerCase()}.`,
-      nextStatus === 'Declined' ? 'warning' : 'success'
+      `Request ${requestId} status updated.`,
+      nextStatus === 'Declined' || nextStatus === 'Rejected' ? 'warning' : 'success'
     );
   };
 
@@ -1726,10 +1895,18 @@ export function App() {
     let cancelled = false;
 
     const loadAdminData = async () => {
-      const [directoryResult, attendanceResult, regResult] = await Promise.all([
+      const [
+        directoryResult,
+        attendanceResult,
+        regResult,
+        leavesResult,
+        holidaysResult,
+      ] = await Promise.all([
         fetchDirectoryProfiles(),
         fetchTodayAllAttendance(todayIstDate),
         fetchAllRegularizations(),
+        fetchAllLeaveRequests(),
+        fetchCompanyHolidays(),
       ]);
 
       if (cancelled) return;
@@ -1751,6 +1928,14 @@ export function App() {
       if (regResult.ok) {
         setAdminRegularizations(regResult.data);
       }
+
+      if (leavesResult.ok) {
+        setAdminLeaveRequests(leavesResult.data);
+      }
+
+      if (holidaysResult.ok) {
+        setCompanyHolidays(holidaysResult.data);
+      }
     };
 
     void loadAdminData();
@@ -1768,9 +1953,16 @@ export function App() {
     let cancelled = false;
 
     const loadOwnAttendance = async () => {
-      const [attendanceResult, regResult] = await Promise.all([
+      const [
+        attendanceResult,
+        regResult,
+        leavesResult,
+        holidaysResult,
+      ] = await Promise.all([
         fetchOwnAttendanceRecords(),
         fetchEmployeeRegularizations(verifiedProfile.id),
+        fetchOwnLeaveRequests(verifiedProfile.id),
+        fetchCompanyHolidays(),
       ]);
 
       if (cancelled) return;
@@ -1785,6 +1977,14 @@ export function App() {
 
       if (regResult.ok) {
         setEmployeeRegularizations(regResult.data);
+      }
+
+      if (leavesResult.ok) {
+        setEmployeeLeaveRequests(leavesResult.data);
+      }
+
+      if (holidaysResult.ok) {
+        setCompanyHolidays(holidaysResult.data);
       }
     };
 
@@ -1847,10 +2047,17 @@ export function App() {
             regularizations={employeeRegularizations}
             settings={settings}
             isSubmittingRegularization={isSubmittingReg}
+            leaveRequests={employeeLeaveRequests}
+            companyHolidays={companyHolidays}
+            isSubmittingLeave={isSubmittingLeave}
+            isCancellingLeave={isCancellingLeave}
             onCheckIn={handleEmployeeCheckIn}
             onCheckOut={handleEmployeeCheckOut}
             onSubmitRegularization={handleSubmitRegularization}
+            onSubmitLeave={handleEmployeeSubmitLeave}
+            onCancelLeave={handleEmployeeCancelLeave}
             onRefreshAttendance={handleRefreshOwnAttendance}
+            onRefreshLeaves={handleRefreshOwnLeaves}
             onDismissActionFeedback={() => setAttendanceActionFeedback(null)}
           />
         </EmployeeLayout>
@@ -1903,7 +2110,11 @@ export function App() {
           )}
           {adminSection === 'leaves' && (
             <LeaveManagementPage
-              leaveRequests={leaveRequests}
+              leaveRequests={adminLeaveRequests}
+              isLoading={isLoadingLeaves}
+              isReviewing={isReviewingLeave}
+              onReviewLeave={handleAdminReviewLeave}
+              onRefresh={handleRefreshAdminLeaves}
               onUpdateLeaveStatus={handleUpdateLeaveStatus}
             />
           )}

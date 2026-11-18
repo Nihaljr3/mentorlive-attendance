@@ -21,14 +21,23 @@ import {
   Send,
   ShieldCheck,
   Info,
+  CalendarPlus,
+  CalendarCheck2,
+  ExternalLink,
+  Ban,
 } from 'lucide-react';
 import type {
   AttendanceSettings,
   AttendanceStatus,
+  CompanyHoliday,
   Employee,
   EmployeeHistoryRecord,
+  LeaveRequest,
+  LeaveStatus,
+  LeaveType,
   RegularizationRequest,
   RegularizationType,
+  SubmitLeavePayload,
 } from '../types/attendance';
 import { OFFICE_CONFIG } from '../data/mockData';
 import {
@@ -38,6 +47,7 @@ import {
   calculateLiveNetWorkingSeconds,
   calculateMinimumCheckoutDate,
   calculateNetWorkingMinutes,
+  calculateWorkingDays,
   classifyCheckInDate,
   formatIstClockTime,
   formatIstIsoDate,
@@ -48,6 +58,7 @@ import {
   formatSecondsLabel,
   getIstMinutesFromDate,
   getPolicyAwareCheckInEligibility,
+  isDateRangeOverlapping,
   isEarlyCheckoutDate,
   isPolicy2Active,
 } from '../utils/attendanceUtils';
@@ -76,6 +87,10 @@ interface EmployeeDashboardProps {
   regularizations?: RegularizationRequest[];
   settings?: AttendanceSettings;
   isSubmittingRegularization?: boolean;
+  leaveRequests?: LeaveRequest[];
+  companyHolidays?: CompanyHoliday[];
+  isSubmittingLeave?: boolean;
+  isCancellingLeave?: boolean;
   onCheckIn: (reason?: string) => Promise<void>;
   onCheckOut: (reason?: string) => Promise<void>;
   onSubmitRegularization?: (payload: {
@@ -84,7 +99,10 @@ interface EmployeeDashboardProps {
     reason: string;
     proposed_checkout_at?: string | null;
   }) => Promise<boolean>;
+  onSubmitLeave?: (payload: SubmitLeavePayload) => Promise<boolean>;
+  onCancelLeave?: (requestId: string) => Promise<boolean>;
   onRefreshAttendance: () => Promise<void>;
+  onRefreshLeaves?: () => Promise<void>;
   onDismissActionFeedback: () => void;
 }
 
@@ -104,10 +122,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   regularizations = [],
   settings,
   isSubmittingRegularization = false,
+  leaveRequests = [],
+  companyHolidays = [],
+  isSubmittingLeave = false,
+  isCancellingLeave = false,
   onCheckIn,
   onCheckOut,
   onSubmitRegularization,
+  onSubmitLeave,
+  onCancelLeave,
   onRefreshAttendance,
+  onRefreshLeaves,
   onDismissActionFeedback,
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
@@ -124,6 +149,22 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [isEarlyCheckoutModalOpen, setIsEarlyCheckoutModalOpen] = useState(false);
   const [earlyCheckoutReason, setEarlyCheckoutReason] = useState('');
   const [earlyCheckoutError, setEarlyCheckoutError] = useState<string | null>(null);
+
+  // Leave Management State
+  const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
+  const [leaveType, setLeaveType] = useState<LeaveType>('Casual Leave');
+  const [leaveStartDate, setLeaveStartDate] = useState('');
+  const [leaveEndDate, setLeaveEndDate] = useState('');
+  const [leaveReason, setLeaveReason] = useState('');
+  const [leaveDocumentUrl, setLeaveDocumentUrl] = useState('');
+  const [leaveFormError, setLeaveFormError] = useState<string | null>(null);
+
+  // Leave Cancellation Modal State
+  const [cancellingLeaveRequest, setCancellingLeaveRequest] = useState<LeaveRequest | null>(null);
+  const [cancelLeaveError, setCancelLeaveError] = useState<string | null>(null);
+
+  // Leave Filter State
+  const [leaveFilter, setLeaveFilter] = useState<'All' | LeaveStatus>('All');
 
   const effectiveIsOnline =
     isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -432,6 +473,109 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     }
   };
 
+  // Calculated working days for leave application form
+  const calculatedLeaveWorkingDays = useMemo(() => {
+    if (!leaveStartDate || !leaveEndDate) return 0;
+    if (leaveEndDate < leaveStartDate) return 0;
+    return calculateWorkingDays(
+      leaveStartDate,
+      leaveEndDate,
+      companyHolidays,
+      settings?.weeklyHoliday ?? 0
+    );
+  }, [leaveStartDate, leaveEndDate, companyHolidays, settings?.weeklyHoliday]);
+
+  // Overlap check for leave application form
+  const conflictingLeave = useMemo(() => {
+    if (!leaveStartDate || !leaveEndDate || leaveEndDate < leaveStartDate) return null;
+    return (
+      leaveRequests.find((req) => {
+        if (req.status !== 'Pending' && req.status !== 'Approved') return false;
+        return isDateRangeOverlapping(leaveStartDate, leaveEndDate, req.startDate, req.endDate);
+      }) ?? null
+    );
+  }, [leaveStartDate, leaveEndDate, leaveRequests]);
+
+  // Filtered leave requests for display
+  const filteredLeaveRequests = useMemo(() => {
+    if (leaveFilter === 'All') return leaveRequests;
+    return leaveRequests.filter((req) => req.status === leaveFilter);
+  }, [leaveRequests, leaveFilter]);
+
+  // Open Leave Application Modal
+  const handleOpenLeaveModal = () => {
+    setLeaveType('Casual Leave');
+    setLeaveStartDate('');
+    setLeaveEndDate('');
+    setLeaveReason('');
+    setLeaveDocumentUrl('');
+    setLeaveFormError(null);
+    setIsLeaveModalOpen(true);
+  };
+
+  // Submit Leave Application
+  const handleSubmitLeaveForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leaveStartDate || !leaveEndDate) {
+      setLeaveFormError('Please select both a start date and an end date.');
+      return;
+    }
+    if (leaveEndDate < leaveStartDate) {
+      setLeaveFormError('End date cannot be earlier than start date.');
+      return;
+    }
+    if (calculatedLeaveWorkingDays === 0) {
+      setLeaveFormError(
+        'Selected date range contains 0 working days (all dates fall on weekly holidays or company holidays).'
+      );
+      return;
+    }
+    if (conflictingLeave) {
+      setLeaveFormError(
+        `Overlapping leave detected: you already have a ${conflictingLeave.status} leave request for ${conflictingLeave.startDate} to ${conflictingLeave.endDate}.`
+      );
+      return;
+    }
+    const trimmed = leaveReason.trim();
+    if (trimmed.length < 4) {
+      setLeaveFormError('Please provide a reason of at least 4 characters.');
+      return;
+    }
+    if (!onSubmitLeave) {
+      setLeaveFormError('Leave submission service is not available.');
+      return;
+    }
+
+    setLeaveFormError(null);
+    const success = await onSubmitLeave({
+      leave_type: leaveType,
+      start_date: leaveStartDate,
+      end_date: leaveEndDate,
+      reason: trimmed,
+      working_days: calculatedLeaveWorkingDays,
+      document_url: leaveDocumentUrl.trim() || undefined,
+    });
+
+    if (success) {
+      setIsLeaveModalOpen(false);
+    }
+  };
+
+  // Confirm Leave Cancellation
+  const handleConfirmCancelLeave = async () => {
+    if (!cancellingLeaveRequest) return;
+    if (!onCancelLeave) {
+      setCancelLeaveError('Leave cancellation service is not available.');
+      return;
+    }
+
+    setCancelLeaveError(null);
+    const success = await onCancelLeave(cancellingLeaveRequest.id);
+    if (success) {
+      setCancellingLeaveRequest(null);
+    }
+  };
+
   return (
     <div className="space-y-6 sm:space-y-8">
       {/* Welcome Banner + Live Clock Hero */}
@@ -461,7 +605,15 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start">
+            <div className="flex items-center gap-2 self-start flex-wrap">
+              <button
+                type="button"
+                onClick={handleOpenLeaveModal}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#54258B]/20 bg-[#54258B]/5 px-3 py-1.5 text-xs font-semibold text-[#54258B] hover:bg-[#54258B]/10 active:scale-95 transition-all cursor-pointer"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" />
+                <span>Apply for Leave</span>
+              </button>
               <StatusBadge status={todayBadgeStatus} size="md" />
             </div>
           </div>
@@ -509,6 +661,23 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
           {/* Action Buttons: Check-in & Check-out */}
           <div className="space-y-3">
+            {isOnLeaveToday && (
+              <div
+                role="status"
+                className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/90 p-4 text-blue-900"
+              >
+                <CalendarCheck2 className="h-5 w-5 shrink-0 text-blue-600 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-blue-950">
+                    Approved Leave Today
+                  </p>
+                  <p className="mt-0.5 text-xs text-blue-800">
+                    You have an approved leave for today. Shift attendance check-in is disabled.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {!effectiveIsOnline && (
               <div
                 role="alert"
@@ -665,39 +834,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                       </div>
                     )}
                   </div>
-                </div>
-              </div>
-            )}
-
-            {/* Early Departure Regularization Banner */}
-            {checkInDate && todayEarlyReg && (
-              <div className="rounded-xl border border-sky-200 bg-sky-50/90 p-4 space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <Info className="h-5 w-5 shrink-0 text-sky-600 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-bold text-sky-900">
-                        Early Departure Regularization
-                      </p>
-                      <p className="mt-0.5 text-xs text-sky-800">
-                        Status: <span className="font-semibold">{todayEarlyReg.status.toUpperCase()}</span> · Reason: {todayEarlyReg.reason}
-                      </p>
-                      {todayEarlyReg.review_note && (
-                        <p className="mt-1 text-xs font-semibold text-sky-950 bg-sky-100 rounded px-2 py-0.5 inline-block">
-                          Admin Note: {todayEarlyReg.review_note}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <StatusBadge
-                    status={
-                      todayEarlyReg.status === 'approved'
-                        ? 'Approved'
-                        : todayEarlyReg.status === 'rejected'
-                          ? 'Rejected'
-                          : 'Pending'
-                    }
-                  />
                 </div>
               </div>
             )}
@@ -1024,6 +1160,224 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      {/* Leave Requests Section */}
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-card overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-navy-950">
+              My Leave Requests
+            </h2>
+            <p className="text-xs text-slate-500">
+              Track your leave applications, working days, and admin approval status
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {onRefreshLeaves && (
+              <button
+                type="button"
+                onClick={() => void onRefreshLeaves()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className="h-3 w-3 text-slate-500" />
+                <span>Refresh</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleOpenLeaveModal}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#54258B] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-[#291448] active:scale-95 transition-all cursor-pointer"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" />
+              <span>Apply for Leave</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Filter Pills */}
+        <div className="flex items-center gap-1.5 border-b border-slate-100 bg-slate-50/50 px-5 py-2.5 sm:px-6 overflow-x-auto">
+          <Filter className="h-3.5 w-3.5 text-slate-400 shrink-0 hidden sm:block mr-1" />
+          {(['All', 'Pending', 'Approved', 'Rejected', 'Cancelled'] as const).map((status) => {
+            const count =
+              status === 'All'
+                ? leaveRequests.length
+                : leaveRequests.filter((r) => r.status === status).length;
+            return (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setLeaveFilter(status)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  leaveFilter === status
+                    ? 'bg-navy-950 text-white'
+                    : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <span>{status}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                    leaveFilter === status
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {filteredLeaveRequests.length === 0 ? (
+          <div className="px-6 py-10 text-center text-sm text-slate-500">
+            <Info className="mx-auto h-6 w-6 text-slate-400 mb-2" />
+            <p className="font-semibold text-slate-700">No leave requests found</p>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {leaveFilter === 'All'
+                ? 'You have not submitted any leave applications yet. Click "Apply for Leave" above to create one.'
+                : `No leave requests match the "${leaveFilter}" filter.`}
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Desktop / Tablet Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="px-6 py-3.5">Leave Type</th>
+                    <th className="px-6 py-3.5">Date Range</th>
+                    <th className="px-6 py-3.5">Working Days</th>
+                    <th className="px-6 py-3.5">Reason</th>
+                    <th className="px-6 py-3.5">Status</th>
+                    <th className="px-6 py-3.5">Admin Comment</th>
+                    <th className="px-6 py-3.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredLeaveRequests.map((req) => (
+                    <tr key={req.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="px-6 py-4 whitespace-nowrap text-xs font-semibold text-navy-950">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-100">
+                          {req.leaveType}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-xs font-medium text-slate-700">
+                        {req.startDate} to {req.endDate}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-xs font-semibold text-navy-900">
+                        {req.days} {req.days === 1 ? 'day' : 'days'}
+                      </td>
+                      <td className="px-6 py-4 text-xs text-slate-700 max-w-xs truncate" title={req.reason}>
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate">{req.reason}</span>
+                          {req.documentUrl && (
+                            <a
+                              href={req.documentUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-violet-600 hover:text-violet-800 shrink-0"
+                              title="View Supporting Document"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <StatusBadge status={req.status} />
+                      </td>
+                      <td className="px-6 py-4 text-xs text-slate-600">
+                        {req.adminComment || '—'}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-right text-xs">
+                        {req.status === 'Pending' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCancelLeaveError(null);
+                              setCancellingLeaveRequest(req);
+                            }}
+                            className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-800 font-semibold hover:underline"
+                          >
+                            <Ban className="h-3 w-3" />
+                            <span>Cancel</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Cards */}
+            <div className="divide-y divide-slate-100 md:hidden">
+              {filteredLeaveRequests.map((req) => (
+                <div key={req.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-100">
+                        {req.leaveType}
+                      </span>
+                      <p className="mt-1 text-xs font-semibold text-navy-950">
+                        {req.startDate} to {req.endDate}
+                      </p>
+                    </div>
+                    <StatusBadge status={req.status} />
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg">
+                    <span>Working Days: <strong className="text-navy-950">{req.days}</strong></span>
+                    {req.documentUrl && (
+                      <a
+                        href={req.documentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-violet-600 font-semibold"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>Document</span>
+                      </a>
+                    )}
+                  </div>
+
+                  <p className="text-xs text-slate-700">
+                    <span className="font-medium text-slate-500">Reason: </span>
+                    {req.reason}
+                  </p>
+
+                  {req.adminComment && (
+                    <div className="text-xs rounded bg-slate-100 p-2 text-slate-700">
+                      <span className="font-semibold text-slate-600">Admin Note: </span>
+                      {req.adminComment}
+                    </div>
+                  )}
+
+                  {req.status === 'Pending' && (
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelLeaveError(null);
+                          setCancellingLeaveRequest(req);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-800"
+                      >
+                        <Ban className="h-3 w-3" />
+                        <span>Cancel Request</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </section>
 
@@ -1361,6 +1715,251 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Apply for Leave Modal */}
+      <Modal
+        open={isLeaveModalOpen}
+        onClose={() => setIsLeaveModalOpen(false)}
+        title="Apply for Leave"
+        subtitle="Submit a leave application for administrator review."
+      >
+        <form onSubmit={handleSubmitLeaveForm} className="space-y-4 p-5 sm:p-6">
+          {leaveFormError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{leaveFormError}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+              Leave Type
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  'Casual Leave',
+                  'Sick Leave',
+                  'Annual Leave',
+                  'Emergency Leave',
+                  'Unpaid Leave',
+                ] as const
+              ).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setLeaveType(type)}
+                  className={`rounded-xl border p-2.5 text-left text-xs font-semibold transition-all ${
+                    leaveType === type
+                      ? 'border-[#54258B] bg-[#54258B]/5 text-[#54258B] ring-2 ring-[#54258B]/20'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {type}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="leave-start-date"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+              >
+                Start Date
+              </label>
+              <input
+                id="leave-start-date"
+                type="date"
+                value={leaveStartDate}
+                onChange={(e) => setLeaveStartDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+                required
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="leave-end-date"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+              >
+                End Date
+              </label>
+              <input
+                id="leave-end-date"
+                type="date"
+                value={leaveEndDate}
+                min={leaveStartDate || undefined}
+                onChange={(e) => setLeaveEndDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+                required
+              />
+            </div>
+          </div>
+
+          {/* Working Days Calculation & Overlap Feedback Pill */}
+          {leaveStartDate && leaveEndDate && (
+            <div>
+              {leaveEndDate < leaveStartDate ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                  <span>End date cannot be earlier than start date.</span>
+                </div>
+              ) : conflictingLeave ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>
+                    Overlap warning: You already have a {conflictingLeave.status} leave for{' '}
+                    {conflictingLeave.startDate} to {conflictingLeave.endDate}.
+                  </span>
+                </div>
+              ) : calculatedLeaveWorkingDays === 0 ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                  <span>
+                    Selected date range contains 0 working days (all dates fall on weekly holidays or company holidays).
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-violet-100 bg-violet-50/70 p-3 text-xs text-violet-900 flex items-center justify-between">
+                  <span className="font-medium">
+                    Calculated working days (excluding Sundays &amp; holidays):
+                  </span>
+                  <span className="font-bold text-sm text-violet-950">
+                    {calculatedLeaveWorkingDays} {calculatedLeaveWorkingDays === 1 ? 'day' : 'days'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="leave-reason"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+            >
+              Reason for Leave (Required)
+            </label>
+            <textarea
+              id="leave-reason"
+              rows={3}
+              value={leaveReason}
+              onChange={(e) => setLeaveReason(e.target.value)}
+              placeholder="State the reason for your leave request (min 4 characters)..."
+              className="w-full rounded-xl border border-slate-200 p-3 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+              required
+            />
+            <p className="mt-1 text-right text-[11px] text-slate-400">
+              {leaveReason.trim().length} / 4 minimum characters
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="leave-doc-url"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5"
+            >
+              Supporting Document URL (Optional)
+            </label>
+            <input
+              id="leave-doc-url"
+              type="url"
+              value={leaveDocumentUrl}
+              onChange={(e) => setLeaveDocumentUrl(e.target.value)}
+              placeholder="https://drive.google.com/... or medical cert link"
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-navy-950 focus:border-[#54258B] focus:outline-none focus:ring-4 focus:ring-[#54258B]/10"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setIsLeaveModalOpen(false)}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={
+                isSubmittingLeave ||
+                !leaveStartDate ||
+                !leaveEndDate ||
+                leaveEndDate < leaveStartDate ||
+                calculatedLeaveWorkingDays === 0 ||
+                conflictingLeave !== null ||
+                leaveReason.trim().length < 4
+              }
+              className="inline-flex items-center gap-2 rounded-xl bg-[#54258B] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#291448] disabled:opacity-50 cursor-pointer"
+            >
+              {isSubmittingLeave && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>Submit Leave Request</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Cancel Leave Request Modal */}
+      <Modal
+        open={cancellingLeaveRequest !== null}
+        onClose={() => setCancellingLeaveRequest(null)}
+        title="Cancel Leave Request"
+        subtitle="Confirm cancellation of this pending leave application."
+      >
+        <div className="space-y-4 p-5 sm:p-6">
+          {cancellingLeaveRequest && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs text-slate-700">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-navy-950">
+                  {cancellingLeaveRequest.leaveType}
+                </span>
+                <span className="font-bold text-violet-700">
+                  {cancellingLeaveRequest.days} {cancellingLeaveRequest.days === 1 ? 'day' : 'days'}
+                </span>
+              </div>
+              <p className="text-slate-600">
+                <span className="font-medium text-slate-500">Dates: </span>
+                {cancellingLeaveRequest.startDate} to {cancellingLeaveRequest.endDate}
+              </p>
+              <p className="text-slate-600">
+                <span className="font-medium text-slate-500">Reason: </span>
+                {cancellingLeaveRequest.reason}
+              </p>
+            </div>
+          )}
+
+          {cancelLeaveError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{cancelLeaveError}</span>
+            </div>
+          )}
+
+          <p className="text-xs text-slate-500">
+            Are you sure you want to cancel this request? This action cannot be undone.
+          </p>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setCancellingLeaveRequest(null)}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Keep Request
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmCancelLeave}
+              disabled={isCancellingLeave}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+            >
+              {isCancellingLeave && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>Confirm Cancellation</span>
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );
