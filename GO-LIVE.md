@@ -10,13 +10,13 @@ Items marked **(you)** need your accounts; **(Claude)** I can do once you approv
 - [ ] **Resend**: add domain `mentorlive.in`, add the DNS records it shows, wait for "Verified", create an API key.
 - [ ] **Sentry**: create a project (platform: Next.js), copy the DSN.
 
-## 2. Production database (Claude, after your OK)
-The production project still has the old app: 8 old tables (2 profiles, 1 office settings row, the rest empty), 2 old login accounts, and 3 old migration entries.
-- [ ] Remove the old tables, functions and the 2 old logins (same as done on staging).
-- [ ] Apply all migrations: `supabase db push --remote=rybufbrqnbkfwiqvgigs`.
-- [ ] Auth settings: sign-up off, password min 8 with letters+digits (`supabase config push` against production).
-- [ ] Run `supabase/tests/rls_check.sql` on production (rolls back) → "ALL RLS CHECKS PASSED".
-- [ ] Check *Settings*: office pin, radius, times, holidays for the year, departments.
+## 2. Production database ✅ done 19 Nov 2026
+- [x] Old app removed: 8 old tables, 8 old functions, 6 old edge functions, 2 old logins, old migration history.
+- [x] All 12 migrations applied (`supabase db push --remote=rybufbrqnbkfwiqvgigs`).
+- [x] Explicit table privileges (production does not grant them by default; migration 1200).
+- [x] Auth: sign-up off, passwords 8+ with letters and digits, site URL `https://attendance.mentorlive.in`, old `localhost:5173` redirect removed. (Production keeps its own OTP length and secure-password-change settings.)
+- [x] `supabase/tests/rls_check.sql` on production → "ALL RLS CHECKS PASSED" (rolled back, nothing left behind).
+- [ ] After the first admin logs in: check *Settings* (office pin, radius, times), add this year's holidays and the departments.
 
 ## 3. Vercel (you, with the steps below)
 1. Import the GitHub repo `Nihaljr3/mentorlive-attendance`, branch `main`, framework Next.js.
@@ -36,7 +36,9 @@ The production project still has the old app: 8 old tables (2 profiles, 1 office
 4. Domain: *Project > Settings > Domains > Add* `attendance.mentorlive.in`. Vercel shows a **CNAME** record (`attendance` → `cname.vercel-dns.com`). Add it where mentorlive.in's DNS is managed. Wait for "Valid configuration".
 5. In Supabase (production) *Authentication > URL configuration*: Site URL `https://attendance.mentorlive.in`.
 
-## 4. First admins (Claude, with names and emails from you)
+## 4. First admins (Claude, on the day the site is live)
+Names and emails are agreed (HR admin = MLA-0001, backup founder admin = MLA-0002); they are kept out of this file.
+Create them only once `attendance.mentorlive.in` works, because the setup links expire after 48 hours.
 ```
 npm run create-user -- --role admin --name "HR NAME" --email hr@... --production
 npm run create-user -- --role backup_admin --name "FOUNDER NAME" --email founder@... --production

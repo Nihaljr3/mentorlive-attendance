@@ -8,6 +8,8 @@ How to re-run the database checks: `supabase/tests/rls_check.sql` in the SQL edi
 |---|---|
 | Row Level Security on every table, every table has explicit policies | ✅ 0 tables without RLS or policies (`public`, `private`) |
 | Anonymous visitors cannot read any table | ✅ 0 grants to `anon`; RLS test confirms "permission denied" |
+| Table privileges granted explicitly (newer projects have none by default) | ✅ migration 1200; same on staging and production |
+| Full RLS test on production | ✅ passed 19 Nov 2026 |
 | Employees see only their own rows; location and audit log are admin-only | ✅ RLS test |
 | No one approves their own leave/correction or marks their own day absent | ✅ DB triggers + RLS test |
 | Attendance and audit log cannot be deleted (except the 1-year leaver purge) | ✅ DB triggers + RLS test |
@@ -29,8 +31,8 @@ How to re-run the database checks: `supabase/tests/rls_check.sql` in the SQL edi
 ## Login
 | Check | Status |
 |---|---|
-| Public sign-up disabled in Supabase Auth | ✅ staging · ⬜ production |
-| Password rules: 8+ chars, letters and digits (app + Supabase) | ✅ staging · ⬜ production |
+| Public sign-up disabled in Supabase Auth | ✅ staging · ✅ production |
+| Password rules: 8+ chars, letters and digits (app + Supabase) | ✅ staging · ✅ production |
 | Lockout after 5 failures, same message for wrong code/password | ✅ |
 | Setup links: random 256-bit, stored as SHA-256 hash, single use, 48 h | ✅ |
 | Leaked-password protection (HaveIBeenPwned) | ⬜ turn on with Supabase Pro |
