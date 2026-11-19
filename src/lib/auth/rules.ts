@@ -5,9 +5,15 @@ import { z } from "zod";
 
 export const EMPLOYEE_CODE_PATTERN = /^ML[AE]-\d{4}$/;
 
-/** Trim and upper-case what the user typed, e.g. " mle-0001 " -> "MLE-0001". */
+/**
+ * Clean up what the user typed so small slips still work:
+ * " mle-0001 " -> "MLE-0001", "MLA-002" -> "MLA-0002", "mle1" -> "MLE-0001".
+ * Anything that does not look like a code is returned upper-cased and then fails validation.
+ */
 export function normalizeCode(raw: string): string {
-  return raw.trim().toUpperCase();
+  const t = raw.trim().toUpperCase().replace(/\s+/g, "");
+  const m = /^(ML[AE])[-_]?(\d{1,4})$/.exec(t);
+  return m ? `${m[1]}-${m[2].padStart(4, "0")}` : t;
 }
 
 export const employeeCodeSchema = z

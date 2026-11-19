@@ -1,0 +1,73 @@
+# Daily encrypted backup of the production database (free alternative to Supabase Pro backups).
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   SUPABASE_DB_URL    Session pooler connection string of the PRODUCTION project (includes the DB password)
+#   BACKUP_PASSPHRASE  A long random passphrase; the backup is encrypted with it. Keep a copy somewhere safe:
+#                      without it a backup cannot be opened.
+# Backups are kept as workflow artifacts for 30 days. See BACKUP.md for how to download and restore.
+name: Database backup
+
+on:
+  schedule:
+    - cron: "0 21 * * *" # 21:00 UTC = 2:30 AM IST
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check secrets exist
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          [ -n "$DB_URL" ] || { echo "::error::Secret SUPABASE_DB_URL is not set"; exit 1; }
+          [ -n "$PASS" ] || { echo "::error::Secret BACKUP_PASSPHRASE is not set"; exit 1; }
+
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo apt-get install -y curl ca-certificates gnupg lsb-release
+          curl -fsS https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Dump the app data (public + private schemas)
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          pg_dump "$DB_URL" --no-owner --no-privileges --format=custom \
+            --schema=public --schema=private --file=app.dump
+          test "$(pg_restore --list app.dump | wc -l)" -gt 50
+
+      - name: Dump the logins (auth schema, best effort)
+        continue-on-error: true
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          pg_dump "$DB_URL" --no-owner --no-privileges --format=custom \
+            --schema=auth --file=auth.dump
+
+      - name: Encrypt
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          stamp=$(date -u +%Y-%m-%d)
+          mkdir out
+          for f in app.dump auth.dump; do
+            [ -f "$f" ] || continue
+            printf %s "$PASS" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --symmetric --cipher-algo AES256 -o "out/mentorlive-${f%.dump}-${stamp}.dump.gpg" "$f"
+          done
+          ls -l out
+
+      - name: Keep for 30 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: mentorlive-backup-${{ github.run_id }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
