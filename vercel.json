@@ -1,5 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": null,
+  "buildCommand": null,
+  "devCommand": null,
+  "outputDirectory": null,
   "crons": [
     {
       "path": "/api/cron/daily",
