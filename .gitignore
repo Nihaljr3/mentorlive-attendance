@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+build/
+next-env.d.ts
+*.tsbuildinfo
+
+# Environment files: NEVER commit these (secrets live here)
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel/
+
+# Sentry
+.sentryclirc
+
+# Supabase local artifacts and backups
+supabase/.temp/
+supabase/.branches/
+supabase/backups/
+*.dump
+*.sql.gz
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

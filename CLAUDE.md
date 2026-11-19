@@ -1,0 +1,111 @@
+# MENTORLIVE Attendance App: Project Rules
+
+Read this file before every task. If a task conflicts with it, stop and ask.
+
+## What we are building
+An employee attendance and leave web app for MENTORLIVE, a startup with 2 employees now, growing to 10-30. Two roles: admin (HR, plus a backup founder admin) and employee. Live at attendance.mentorlive.in.
+
+## Stack (do not change without asking)
+- Next.js (App Router) with TypeScript and Tailwind CSS
+- Supabase: PostgreSQL, Auth, Row Level Security (RLS)
+- Hosting: Vercel
+- Email: Resend, sending from mentorlive.in
+- Excel export: SheetJS (xlsx)
+- Charts: Recharts
+- Validation: Zod
+- Errors: Sentry
+
+## Brand
+- Primary purple #512B81: primary buttons (white text), headers, links
+- Coral #FF6B5E: accents, icons, status badges (dark purple text on coral, never white)
+- White #FFFFFF: background
+- Body text: near-black or dark purple. Contrast at least 4.5:1.
+- Mobile-friendly. Installable as a PWA.
+
+## Users and roles
+- employee: sees only their own records.
+- admin: sees all employees, approves requests, manages settings.
+- backup admin: same as admin.
+- Roles are stored in a roles table and user_roles table, not hardcoded.
+- No one can approve their own leave or correction.
+
+## Login
+- Employees log in with employee code and password. The code maps to a Supabase Auth email internally. Never show the internal email to the user.
+- New employees get a one-time setup link by email to set their own password. Link expiry: 48 hours (confirm).
+- Passwords are never stored or logged by the app.
+- Lock out after 5 failed attempts (confirm).
+
+## Employee codes
+- Generated automatically when an admin creates an employee. Format: MLV-0001, MLV-0002, and so on. Never reused.
+
+## Office location
+- Pin: latitude 11.2415435, longitude 76.1768512 (Mampad, Kerala)
+- Geofence radius: 75 m to start (adjust after testing at the office). Store it in settings, not in code.
+- Check-in and check-out are accepted only if the server confirms the coordinates are inside the radius. The browser result is never trusted.
+- Reject readings with poor GPS accuracy (threshold in settings, to be confirmed).
+
+## Working rules
+- Check-in opens 9:30 AM.
+- On time: check-in up to 9:40 AM. After 9:40 is late. The grace time is an admin setting.
+- Lunch 1:00-2:00 PM is paid and counts toward work time.
+- Required work: 7.5 hours per day, including lunch.
+- Working days: Monday to Saturday. Sunday is the weekly off.
+- Public holidays come from an admin-managed holidays table and are not working days.
+- Absences are never marked automatically. A day with no check-in shows "Pending" until an admin confirms it as absent.
+- A missing check-out leaves the day "Incomplete" until the employee submits a correction and the admin approves it.
+- Working hours = first check-in to last check-out, minus unpaid time.
+
+## Lates and pay
+- Every 3 late check-ins deduct half a day of pay.
+- Lates do NOT touch the leave balance.
+
+## Leave
+- 18 days per year: sick 6, casual 6, personal 6. Each type has its own limit.
+- Reason is required. Supporting document is optional (accepted types and size limit in settings).
+- Half-day leave: applied in advance, must be approved. Deducts 0.5 days. An approved half-day allows a later check-in that is not counted as late. Leave type and morning/afternoon: to be confirmed.
+- Past-date leave requests are not allowed.
+- Carry-over: up to 3 unused days move to the next year. The rest is forfeited. The number is a setting.
+- If a leave type is used up, the employee may submit an unpaid leave request for admin decision. Do not block the request.
+
+## Approvals and escalation
+- HR admin approves all leave and corrections.
+- Backup founder admin approves if HR is unavailable.
+- If a request is not actioned within 2 working days, escalate to the backup admin.
+- Corrections (regularization) must be submitted within 2 working days of the date.
+
+## Leavers
+- Access ends on the last day (account deactivated, login blocked).
+- Records are kept for 1 year after exit, then deleted by a scheduled job.
+
+## Data and security rules
+- Enable Row Level Security on every table. Every table needs explicit policies.
+- Never put the Supabase service role key, database passwords, or API keys in code or in the browser. Use environment variables in .env.local, and make sure .env files are in .gitignore.
+- Validate every input on the server with Zod.
+- Take the user's ID from the session, never from the request body.
+- Attendance records are never deleted. Changes are logged in audit_log with who, what, old value, new value, and time.
+- Location data is stored only at check-in and check-out and is visible to admins only.
+- Every API route must check identity and role before doing anything.
+
+## Reports
+- Reports: daily attendance, monthly attendance, late and early departures, leave report, payroll summary.
+- Filters: department, employee, date range, status.
+- Export to Excel (.xlsx).
+
+## Build order (one step at a time; wait for approval before the next)
+1. Project setup: Next.js, Supabase connection, GitHub repo, staging environment.
+2. Database schema and RLS policies. Test with an employee account.
+3. Authentication: login by code, one-time setup link, logout.
+4. Admin: create employee with auto code, settings screen.
+5. Attendance: check-in and check-out with geofence, timer, status logic.
+6. Admin dashboard and today's status.
+7. Leave and corrections with approval routing and escalation.
+8. Notifications and scheduled jobs.
+9. Reports and Excel export.
+10. Monitoring, backups, security checklist, go-live.
+
+## Working agreement
+- Before writing code for a step, explain the plan in plain language and list any decisions needed.
+- Do not decide any rule that is not written here. Ask first, and mark it TBD in code comments.
+- After each step, tell me what to test and how.
+- Keep a CHANGELOG.md with one line per completed step.
+- Never commit secrets. Never run destructive database commands (drop, delete all) without asking.
