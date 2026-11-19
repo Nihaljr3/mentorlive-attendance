@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { todayIst } from "@/lib/dates";
 
 export type CurrentUser = {
   id: string;
@@ -12,10 +13,6 @@ export type CurrentUser = {
   isAdmin: boolean;
 };
 
-function todayIst(): string {
-  // YYYY-MM-DD in Asia/Kolkata
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-}
 
 /**
  * The logged-in user, checked against Supabase Auth (not just the cookie),

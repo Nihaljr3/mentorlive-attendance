@@ -40,6 +40,16 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - Login lasts 30 days from the last visit, or until the user logs out.
 - Public sign-up is disabled. Accounts are created only by an admin (or the setup script for the first admin).
 
+## Managing employees (decided in step 4)
+- Admins create employees from the app. Admin accounts (including the backup admin) are created only with the setup script.
+- Required when adding: full name, contact email, department, join date. Optional: phone, designation.
+- Until email is set up (step 8), the admin copies the setup link and sends it to the employee. From step 8 it is also emailed.
+- No leave balances are created until the leave year and pro-rating rules are decided (step 7).
+- Leavers: access works until the end of the last working day (IST); from the next day login is blocked and sessions stop working.
+- Holidays can be deleted. Departments are only deactivated, never deleted.
+- Both HR admin and backup admin can change settings. An admin cannot mark themselves as a leaver.
+- Geofence radius allowed range: 10-500 m.
+
 ## Employee codes
 - Generated automatically when an admin creates a user. Never reused.
 - Admins (HR and backup founder admin): MLA-0001, MLA-0002, and so on.

@@ -379,9 +379,35 @@ insert into auth.users (id, aud, role, email) values
 do $$
 declare v_code text;
 begin
-  v_code := public.provision_profile('c0000000-0000-4000-8000-000000000001', 'backup_admin', 'Test Founder');
+  v_code := public.provision_profile('c0000000-0000-4000-8000-000000000001', 'backup_admin', 'Test Founder',
+                                     p_actor => 'a0000000-0000-4000-8000-000000000001');
   if v_code !~ '^MLA-[0-9]{4}$' then raise exception 'FAIL: backup admin got code %', v_code; end if;
+  if not exists (select 1 from public.audit_log
+                 where table_name = 'profiles' and record_id = 'c0000000-0000-4000-8000-000000000001'
+                   and actor_id = 'a0000000-0000-4000-8000-000000000001') then
+    raise exception 'FAIL: audit log did not record the admin who created the profile';
+  end if;
 end $$;
+
+-- Step 4: radius limit and leaver admin rules.
+do $$ begin
+  begin
+    update public.settings set geofence_radius_m = 600;
+    raise exception 'FAIL: radius above 500 m accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+update public.profiles set exit_date = private.today_ist() - 1, join_date = private.today_ist() - 30
+ where id = 'c0000000-0000-4000-8000-000000000001';
+select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+do $$ begin
+  if (select count(*) from public.profiles) > 1 then
+    raise exception 'FAIL: admin past their last day still sees everyone';
+  end if;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', true);
 
 select 'ALL RLS CHECKS PASSED' as result;
 
