@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+/* MENTORLIVE brand (from CLAUDE.md). Use these names in classes,
+   e.g. bg-brand, text-brand, bg-coral, text-ink. */
+@theme {
+  --color-brand: #512b81;        /* primary purple: buttons, headers, links */
+  --color-brand-hover: #43236b;
+  --color-brand-dark: #2e1650;   /* dark purple text (on coral) */
+  --color-brand-soft: #f3eef9;   /* light purple fill for selected rows */
+  --color-coral: #ff6b5e;        /* accents, icons, status badges */
+  --color-ink: #1f1b2d;          /* body text, near-black */
+  --color-ink-muted: #5c566a;    /* secondary text (contrast > 4.5:1 on white) */
+  --color-line: #e6e0ee;         /* borders */
+
+  --font-sans: var(--font-poppins), system-ui, sans-serif;
+}
+
+html {
+  background: #ffffff;
+  color: var(--color-ink);
+}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 3px solid var(--color-brand);
+  outline-offset: 2px;
+}

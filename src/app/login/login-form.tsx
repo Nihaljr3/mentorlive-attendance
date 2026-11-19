@@ -1,0 +1,61 @@
+"use client";
+
+import { useActionState } from "react";
+import { login, type LoginState } from "./actions";
+import { FormError, inputClass, primaryButtonClass } from "@/components/auth-shell";
+
+export function LoginForm({ notice }: { notice?: string }) {
+  const [state, formAction, pending] = useActionState<LoginState, FormData>(login, {});
+
+  return (
+    <form action={formAction} className="space-y-4" noValidate>
+      {notice && !state.error ? (
+        <p role="status" className="rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand-dark">
+          {notice}
+        </p>
+      ) : null}
+      <FormError message={state.error} />
+
+      <div>
+        <label htmlFor="code" className="text-sm font-medium text-ink">
+          Employee code
+        </label>
+        <input
+          id="code"
+          name="code"
+          type="text"
+          inputMode="text"
+          autoCapitalize="characters"
+          autoComplete="username"
+          spellCheck={false}
+          placeholder="MLE-0001"
+          defaultValue={state.code}
+          required
+          maxLength={20}
+          className={`${inputClass} uppercase`}
+        />
+      </div>
+
+      <div>
+        <label htmlFor="password" className="text-sm font-medium text-ink">
+          Password
+        </label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          required
+          maxLength={200}
+          className={inputClass}
+        />
+      </div>
+
+      <button type="submit" disabled={pending} className={primaryButtonClass}>
+        {pending ? "Logging in…" : "Log in"}
+      </button>
+
+      <p className="text-center text-xs text-ink-muted">Forgot your password? Ask HR to send you a new setup link.</p>
+    </form>
+  );
+}

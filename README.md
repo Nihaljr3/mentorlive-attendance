@@ -1,32 +1,70 @@
-# React + TypeScript + Vite
+# MENTORLIVE Attendance
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Employee attendance and leave app for MENTORLIVE.
+Rules for building it are in `CLAUDE.md`. Progress is in `CHANGELOG.md`.
 
-Currently, two official plugins are available:
+Stack: Next.js (App Router) · TypeScript · Tailwind · Supabase · Vercel · Resend · Zod · Sentry · SheetJS · Recharts
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Run it on your computer
 
-## React Compiler
+Needs Node.js 20.9 or newer (`node -v` to check).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+1. Open a terminal in this folder:
+   ```
+   cd C:\Users\vpmni\Desktop\Mentorlive
+   ```
+2. Install packages:
+   ```
+   npm install
+   ```
+3. Create your settings file:
+   ```
+   copy .env.example .env.local
+   ```
+   Open `.env.local` and fill in your **staging** Supabase project's URL, anon key and service role key
+   (Supabase dashboard > Project Settings > API). Do not use production keys.
+4. Start the app:
+   ```
+   npm run dev
+   ```
+5. Open http://localhost:3000
 
-## Expanding the Oxlint configuration
+## Create a user (first admin, or test users)
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+Until step 4 adds this to the admin screen, create users with the script.
+It prints the employee code and a one-time setup link (48 hours, works once):
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```
+npm run create-user -- --role admin --name "Full Name" --email person@example.com
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Roles: `admin`, `backup_admin`, `employee`. `--email` is optional (used for emails from step 4).
+It refuses to run when `APP_ENV=production` unless you add `--production`.
+
+## Folder layout
+
+```
+src/app/            pages and API routes
+src/app/api/health  connection check
+src/lib/env.ts      public settings (checked with Zod)
+src/lib/env.server.ts  secret settings, server only
+src/lib/supabase/   client.ts (browser), server.ts (logged-in user), admin.ts (service role, server only)
+public/brand/       official logos
+```
+
+## Safety rules (short version)
+
+- `.env.local` holds secrets and is never committed.
+- The service role key is only used in `src/lib/supabase/admin.ts`, which cannot be imported by browser code.
+- Every table has Row Level Security. See `CLAUDE.md` for the full list.
+
+## Emails and the daily job (step 8)
+
+- Emails are sent with Resend. Set `RESEND_API_KEY` and `EMAIL_FROM` (an address on a domain verified in Resend).
+  Without them the app still works: emails are skipped and logged in the `email_log` table.
+- The daily job is `/api/cron/daily`, scheduled in `vercel.json` (13:30 UTC = 7:00 PM IST).
+  It needs `CRON_SECRET` (at least 32 random characters) in the Vercel project's environment variables;
+  Vercel sends it automatically. To run it by hand:
+  ```
+  curl -H "Authorization: Bearer <CRON_SECRET>" https://<your-site>/api/cron/daily
+  ```
