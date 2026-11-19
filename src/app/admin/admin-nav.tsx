@@ -7,6 +7,7 @@ const LINKS = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/employees", label: "Employees" },
   { href: "/admin/settings", label: "Settings" },
+  { href: "/me", label: "My attendance" },
 ];
 
 export function AdminNav() {

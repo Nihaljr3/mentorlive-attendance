@@ -77,6 +77,18 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - A missing check-out leaves the day "Incomplete" until the employee submits a correction and the admin approves it.
 - Working hours = first check-in to last check-out, minus unpaid time.
 
+## Check-in and check-out (decided in step 5)
+- More than one check-in/check-out pair per day is allowed. Time between a check-out and the next check-in is unpaid and is subtracted.
+- Check-in before the opening time (9:30) is blocked. No latest check-in time; a late check-in is still recorded as late.
+- Late = first check-in after the "on time until" minute (9:40 means 9:40:59 is still on time).
+- Check-in on a Sunday (weekly off) or a public holiday is blocked.
+- Early departure = at the last check-out, worked time (including paid lunch) is less than the required hours.
+- GPS accuracy limit starts at 100 m (setting).
+- Admins also check in, from "My attendance".
+- Half-day leave check-in rules are built in step 7.
+- Fake-GPS risk is accepted; admins can see each check-in's coordinates and accuracy.
+- Times always come from the server clock, never the device.
+
 ## Lates and pay
 - Every 3 late check-ins deduct half a day of pay.
 - Lates do NOT touch the leave balance.

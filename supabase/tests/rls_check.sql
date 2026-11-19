@@ -409,6 +409,110 @@ end $$;
 reset role;
 select set_config('request.jwt.claims', '', true);
 
+-- ---------------------------------------------------------------------
+-- Step 5: check-in / check-out rules (fixed times next week, IST)
+-- ---------------------------------------------------------------------
+do $$
+declare
+  a      uuid := 'e0000000-0000-4000-8000-00000000000a';
+  b      uuid := 'e0000000-0000-4000-8000-00000000000b';
+  hr     uuid := 'a0000000-0000-4000-8000-000000000001';
+  mon    date := (date_trunc('week', private.today_ist() + 7))::date;   -- next Monday
+  lat    double precision;
+  lng    double precision;
+  r      jsonb;
+  d      public.attendance_days;
+  n      integer;
+  function_at text;
+begin
+  select office_latitude, office_longitude into lat, lng from public.settings;
+  delete from public.holidays where holiday_date between mon and mon + 6;  -- rolled back at the end
+
+  -- before opening time
+  r := private.attendance_punch_at(a, 'check_in', lat, lng, 10, (mon::text || ' 09:20')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'too_early' then raise exception 'FAIL: check-in before 9:30 not blocked (%)', r; end if;
+
+  -- too far away (~1.1 km north)
+  r := private.attendance_punch_at(a, 'check_in', lat + 0.01, lng, 10, (mon::text || ' 09:35')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'outside' then raise exception 'FAIL: check-in outside the radius accepted (%)', r; end if;
+
+  -- weak GPS
+  r := private.attendance_punch_at(a, 'check_in', lat, lng, 150, (mon::text || ' 09:35')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'weak_gps' then raise exception 'FAIL: weak GPS accepted (%)', r; end if;
+
+  -- check-out before check-in
+  r := private.attendance_punch_at(a, 'check_out', lat, lng, 10, (mon::text || ' 09:36')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'not_checked_in' then raise exception 'FAIL: check-out without check-in accepted (%)', r; end if;
+
+  -- on time
+  r := private.attendance_punch_at(a, 'check_in', lat + 0.0003, lng, 15, (mon::text || ' 09:35')::timestamp at time zone 'Asia/Kolkata');
+  if not (r->>'ok')::boolean or (r->>'is_late')::boolean then raise exception 'FAIL: on-time check-in (%)', r; end if;
+
+  r := private.attendance_punch_at(a, 'check_in', lat, lng, 10, (mon::text || ' 09:50')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'already_checked_in' then raise exception 'FAIL: double check-in accepted (%)', r; end if;
+
+  -- out 12:00, back 12:30, out 17:30 => 145 + 300 = 445 min (< 450 required => early)
+  r := private.attendance_punch_at(a, 'check_out', lat, lng, 10, (mon::text || ' 12:00')::timestamp at time zone 'Asia/Kolkata');
+  if (r->>'worked_minutes')::int <> 145 then raise exception 'FAIL: worked minutes after first pair (%)', r; end if;
+  r := private.attendance_punch_at(a, 'check_in', lat, lng, 10, (mon::text || ' 12:30')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'status' <> 'incomplete' or (r->>'is_late')::boolean then raise exception 'FAIL: re-check-in (%)', r; end if;
+  r := private.attendance_punch_at(a, 'check_out', lat, lng, 10, (mon::text || ' 17:30')::timestamp at time zone 'Asia/Kolkata');
+  if (r->>'worked_minutes')::int <> 445 or r->>'status' <> 'present' or not (r->>'is_early_departure')::boolean then
+    raise exception 'FAIL: day totals (%)', r;
+  end if;
+
+  select * into d from public.attendance_days where user_id = a and work_date = mon;
+  if d.first_check_in_at <> (mon::text || ' 09:35')::timestamp at time zone 'Asia/Kolkata'
+     or d.last_check_out_at <> (mon::text || ' 17:30')::timestamp at time zone 'Asia/Kolkata' then
+    raise exception 'FAIL: first/last times not kept';
+  end if;
+  select count(*) into n from public.attendance_event_locations l join public.attendance_events e on e.id = l.event_id
+   where e.attendance_day_id = d.id;
+  if n <> 4 then raise exception 'FAIL: expected 4 stored locations, got %', n; end if;
+
+  -- grace minute: 9:40:59 on time, 9:41:00 late
+  r := private.attendance_punch_at(hr, 'check_in', lat, lng, 10, (mon::text || ' 09:40:59')::timestamp at time zone 'Asia/Kolkata');
+  if (r->>'is_late')::boolean then raise exception 'FAIL: 9:40:59 counted late'; end if;
+  r := private.attendance_punch_at(b, 'check_in', lat, lng, 10, (mon::text || ' 09:41')::timestamp at time zone 'Asia/Kolkata');
+  if not (r->>'is_late')::boolean then raise exception 'FAIL: 9:41 not counted late'; end if;
+  r := private.attendance_punch_at(b, 'check_out', lat, lng, 10, (mon::text || ' 17:30')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'status' <> 'late' or (r->>'is_early_departure')::boolean then raise exception 'FAIL: late full day (%)', r; end if;
+
+  -- weekly off and holiday
+  r := private.attendance_punch_at(a, 'check_in', lat, lng, 10, ((mon + 6)::text || ' 10:00')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'weekly_off' then raise exception 'FAIL: Sunday check-in accepted (%)', r; end if;
+  insert into public.holidays (holiday_date, name) values (mon + 1, 'Test holiday');
+  r := private.attendance_punch_at(a, 'check_in', lat, lng, 10, ((mon + 1)::text || ' 10:00')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'holiday' then raise exception 'FAIL: holiday check-in accepted (%)', r; end if;
+end $$;
+
+-- Users can call the app function, but never the inner one with a chosen user/time.
+select set_config('request.jwt.claims', '{"sub":"e0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r jsonb;
+begin
+  r := public.attendance_punch('bad', 0, 0, 0);
+  if r->>'error' is distinct from 'invalid_request' then raise exception 'FAIL: app punch function not callable (%)', r; end if;
+  begin
+    perform private.attendance_punch_at('e0000000-0000-4000-8000-00000000000b', 'check_in', 0, 0, 0, now());
+    raise exception 'FAIL: user can punch for someone else / at a chosen time';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+set local role anon;
+do $$ begin
+  begin
+    perform public.attendance_punch('check_in', 0, 0, 0);
+    raise exception 'FAIL: anonymous visitor can punch';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
 select 'ALL RLS CHECKS PASSED' as result;
 
 rollback;
