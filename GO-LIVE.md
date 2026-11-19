@@ -19,8 +19,9 @@ Items marked **(you)** need your accounts; **(Claude)** I can do once you approv
 - [ ] After the first admin logs in: check *Settings* (office pin, radius, times), add this year's holidays and the departments.
 
 ## 3. Vercel (you, with the steps below)
-1. Import the GitHub repo `Nihaljr3/mentorlive-attendance`, branch `main`, framework Next.js.
-2. Environment variables (Production):
+The Vercel project `mentor-3eac/mentorlive-attendance` already exists and deploys `main`. It was first made for the old Vite app, so `vercel.json` forces the Next.js settings (fixed 19 Nov 2026; build now succeeds). Until step 2 below is done the live URL answers "500" because the app has no settings.
+1. (done) Project connected to GitHub `Nihaljr3/mentorlive-attendance`, branch `main`.
+2. Environment variables (Production). Easiest: open the gitignored file `.env.vercel.production` in this folder and paste all of it into the first field of Settings > Environment Variables, then Save and Redeploy. The table shows what each one is:
    | Name | Value |
    |---|---|
    | `APP_ENV` | `production` |
