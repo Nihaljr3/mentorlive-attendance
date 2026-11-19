@@ -12,6 +12,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Leave documents are sent through a server action. The real limit is the
+  // admin setting (max 20 MB), checked on the server and by the storage bucket.
+  experimental: {
+    serverActions: { bodySizeLimit: "21mb" },
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

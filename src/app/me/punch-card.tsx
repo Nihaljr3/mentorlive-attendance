@@ -37,6 +37,8 @@ function errorText(r: PunchResult): string {
       return "You are already checked in.";
     case "not_checked_in":
       return "You are not checked in.";
+    case "on_leave":
+      return "You are on approved leave today. No check-in needed.";
     case "marked_absent":
       return "Today was marked absent by HR. Please contact HR.";
     case "inactive":

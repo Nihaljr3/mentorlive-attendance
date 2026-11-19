@@ -23,6 +23,23 @@ insert into public.profiles (id, account_type, full_name, employee_code) values
   ('e0000000-0000-4000-8000-00000000000a', 'employee', 'Test Employee A', 'MLA-9999'),  -- client value must be ignored
   ('e0000000-0000-4000-8000-00000000000b', 'employee', 'Test Employee B', null);
 
+-- Step 7: balances were created automatically (pro-rated from today). Check, then give
+-- the test users a full year so the tests do not depend on the month they run in.
+do $$
+declare n integer;
+begin
+  select count(*) into n from public.leave_balances where user_id = 'e0000000-0000-4000-8000-00000000000a';
+  if n <> 3 then raise exception 'FAIL: expected 3 balances for a new employee, got %', n; end if;
+  if private.entitlement_for(6, make_date(2026, 7, 15), 2026) <> 3 then raise exception 'FAIL: July joiner should get 3 days'; end if;
+  if private.entitlement_for(6, make_date(2026, 1, 1), 2026) <> 6 then raise exception 'FAIL: January joiner should get 6 days'; end if;
+  if private.entitlement_for(6, make_date(2026, 11, 20), 2026) <> 1 then raise exception 'FAIL: November joiner should get 1 day'; end if;
+  if private.entitlement_for(6, make_date(2025, 7, 15), 2026) <> 6 then raise exception 'FAIL: second year should be full'; end if;
+end $$;
+update public.profiles set join_date = private.today_ist() - 400
+ where id in ('a0000000-0000-4000-8000-000000000001', 'e0000000-0000-4000-8000-00000000000a', 'e0000000-0000-4000-8000-00000000000b');
+update public.leave_balances set entitled_days = 6
+ where user_id in ('a0000000-0000-4000-8000-000000000001', 'e0000000-0000-4000-8000-00000000000a', 'e0000000-0000-4000-8000-00000000000b');
+
 do $$
 declare v_hr text; v_a text; v_b text;
 begin
@@ -417,7 +434,7 @@ declare
   a      uuid := 'e0000000-0000-4000-8000-00000000000a';
   b      uuid := 'e0000000-0000-4000-8000-00000000000b';
   hr     uuid := 'a0000000-0000-4000-8000-000000000001';
-  mon    date := (date_trunc('week', private.today_ist() + 7))::date;   -- next Monday
+  mon    date := (date_trunc('week', private.today_ist() + 14))::date;  -- Monday after next (next Monday has test leave)
   lat    double precision;
   lng    double precision;
   r      jsonb;
@@ -578,6 +595,167 @@ do $$ begin
 end $$;
 reset role;
 select set_config('request.jwt.claims', '', true);
+
+-- ---------------------------------------------------------------------
+-- Step 7: leave and corrections
+-- ---------------------------------------------------------------------
+-- dates three weeks out (no other test data there)
+delete from public.holidays where holiday_date between private.today_ist() + 14 and private.today_ist() + 35;
+
+select set_config('request.jwt.claims', '{"sub":"e0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  l       date := (date_trunc('week', private.today_ist() + 21))::date;  -- Monday in 3 weeks
+  sick    uuid := (select id from public.leave_types where key = 'sick');
+  pers    uuid := (select id from public.leave_types where key = 'personal');
+  unpaid  uuid := (select id from public.leave_types where key = 'unpaid');
+  next_mon date := (date_trunc('week', private.today_ist() + 7))::date;
+  v_id    uuid;
+begin
+  -- half day needs a session
+  begin
+    insert into public.leave_requests (leave_type_id, start_date, end_date, is_half_day, reason)
+    values (sick, l, l, true, 'x');
+    raise exception 'FAIL: half day without morning/afternoon accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  -- overlaps the approved casual leave from earlier in this test
+  begin
+    insert into public.leave_requests (leave_type_id, start_date, end_date, reason)
+    values (sick, next_mon, next_mon, 'overlap');
+    raise exception 'FAIL: overlapping leave accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  -- more than the balance (6 sick days)
+  begin
+    insert into public.leave_requests (leave_type_id, start_date, end_date, reason)
+    values (sick, l, l + 7, 'too long');  -- 7 working days
+    raise exception 'FAIL: leave beyond the balance accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  -- unpaid is allowed regardless of balance
+  insert into public.leave_requests (leave_type_id, start_date, end_date, reason)
+  values (unpaid, l + 14, l + 21, 'unpaid ok') returning id into v_id;
+  -- cancel own pending request
+  perform public.cancel_my_request('leave', v_id);
+  if (select status from public.leave_requests where id = v_id) <> 'cancelled' then
+    raise exception 'FAIL: employee could not cancel own pending request';
+  end if;
+  begin
+    perform public.cancel_my_request('leave', v_id);
+    raise exception 'FAIL: cancelled twice';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  -- a full-day personal leave on l, to be approved below
+  insert into public.leave_requests (leave_type_id, start_date, end_date, reason) values (pers, l, l, 'personal day');
+end $$;
+reset role;
+
+-- B: morning half-day on l + 1
+select set_config('request.jwt.claims', '{"sub":"e0000000-0000-4000-8000-00000000000b","role":"authenticated"}', true);
+set local role authenticated;
+insert into public.leave_requests (leave_type_id, start_date, end_date, is_half_day, half_day_session, reason)
+select id, (date_trunc('week', private.today_ist() + 21))::date + 1, (date_trunc('week', private.today_ist() + 21))::date + 1,
+       true, 'morning', 'doctor'
+from public.leave_types where key = 'casual';
+do $$ begin
+  if (select days from public.leave_requests where user_id = 'e0000000-0000-4000-8000-00000000000b' and is_half_day) <> 0.5 then
+    raise exception 'FAIL: half day is not 0.5 days';
+  end if;
+  begin
+    perform public.cancel_my_request('leave', (select id from public.leave_requests where user_id = 'e0000000-0000-4000-8000-00000000000a' and status = 'pending' limit 1));
+    raise exception 'FAIL: cancelled someone else''s request';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+
+-- HR approves both and sees them in the pending list first
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  l date := (date_trunc('week', private.today_ist() + 21))::date;
+  n integer;
+begin
+  select count(*) into n from public.admin_pending_requests() where kind = 'leave' and start_date in (l, l + 1);
+  if n <> 2 then raise exception 'FAIL: pending list shows % of 2 requests', n; end if;
+  update public.leave_requests set status = 'approved'
+   where status = 'pending' and start_date in (l, l + 1);
+  get diagnostics n = row_count;
+  if n <> 2 then raise exception 'FAIL: admin approved % of 2', n; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+do $$
+declare
+  a   uuid := 'e0000000-0000-4000-8000-00000000000a';
+  b   uuid := 'e0000000-0000-4000-8000-00000000000b';
+  l   date := (date_trunc('week', private.today_ist() + 21))::date;
+  mon date := (date_trunc('week', private.today_ist() + 14))::date;
+  lat double precision; lng double precision;
+  r   jsonb;
+  d   public.attendance_days;
+  v_c uuid;
+begin
+  select office_latitude, office_longitude into lat, lng from public.settings;
+
+  -- full-day leave => On leave, check-in blocked
+  if (select status from public.attendance_days where user_id = a and work_date = l) <> 'on_leave' then
+    raise exception 'FAIL: approved leave did not mark the day On leave';
+  end if;
+  r := private.attendance_punch_at(a, 'check_in', lat, lng, 10, (l::text || ' 09:35')::timestamp at time zone 'Asia/Kolkata');
+  if r->>'error' is distinct from 'on_leave' then raise exception 'FAIL: check-in on leave day accepted (%)', r; end if;
+
+  -- morning half-day: 13:30 is not late; 13:30-17:30 = 240 min >= 225 required => not early
+  r := private.attendance_punch_at(b, 'check_in', lat, lng, 10, ((l + 1)::text || ' 13:30')::timestamp at time zone 'Asia/Kolkata');
+  if (r->>'is_late')::boolean then raise exception 'FAIL: half-day check-in counted late (%)', r; end if;
+  r := private.attendance_punch_at(b, 'check_out', lat, lng, 10, ((l + 1)::text || ' 17:30')::timestamp at time zone 'Asia/Kolkata');
+  if (r->>'is_early_departure')::boolean or r->>'status' <> 'present' then raise exception 'FAIL: half-day totals (%)', r; end if;
+
+  -- balance: personal used 1 of 6
+  if private.leave_remaining(a, (select id from public.leave_types where key = 'personal'), private.leave_year_of(l)) <> 5 then
+    raise exception 'FAIL: personal balance not reduced';
+  end if;
+
+  -- correction on B's late day (from the step 5 tests): add a 09:30 check-in => no longer late
+  alter table public.correction_requests disable trigger correction_requests_before_insert;  -- allow a future test date
+  insert into public.correction_requests (user_id, work_date, requested_check_in_at, reason)
+  values (b, mon, (mon::text || ' 09:30')::timestamp at time zone 'Asia/Kolkata', 'Phone died at the door')
+  returning id into v_c;
+  alter table public.correction_requests enable trigger correction_requests_before_insert;
+  begin
+    insert into public.correction_requests (user_id, work_date, requested_check_out_at, reason)
+    values (b, mon, (mon::text || ' 18:00')::timestamp at time zone 'Asia/Kolkata', 'second');
+    raise exception 'FAIL: second pending correction for the same date accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+update public.correction_requests set status = 'approved'
+ where user_id = 'e0000000-0000-4000-8000-00000000000b' and status = 'pending';
+reset role;
+select set_config('request.jwt.claims', '', true);
+do $$
+declare
+  mon date := (date_trunc('week', private.today_ist() + 14))::date;
+  d   public.attendance_days;
+begin
+  select * into d from public.attendance_days where user_id = 'e0000000-0000-4000-8000-00000000000b' and work_date = mon;
+  if d.is_late or d.status <> 'present' or d.worked_minutes <> 480 then
+    raise exception 'FAIL: correction not applied (status %, late %, worked %)', d.status, d.is_late, d.worked_minutes;
+  end if;
+  if not exists (select 1 from public.attendance_events where attendance_day_id = d.id and source = 'correction') then
+    raise exception 'FAIL: correction event not marked as correction';
+  end if;
+  if (select count(*) from public.attendance_events where attendance_day_id = d.id and source = 'device') <> 2 then
+    raise exception 'FAIL: device records were changed by the correction';
+  end if;
+end $$;
 
 select 'ALL RLS CHECKS PASSED' as result;
 

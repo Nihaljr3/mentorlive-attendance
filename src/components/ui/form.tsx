@@ -41,7 +41,9 @@ export function ActionForm({
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (confirm && !window.confirm(confirm)) return;
-    const fd = new FormData(e.currentTarget);
+    // include the clicked button's name/value (e.g. Approve vs Reject)
+    const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    const fd = new FormData(e.currentTarget, submitter);
     startTransition(() => formAction(fd));
   }
 

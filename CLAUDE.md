@@ -103,10 +103,27 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 ## Leave
 - 18 days per year: sick 6, casual 6, personal 6. Each type has its own limit.
 - Reason is required. Supporting document is optional (accepted types and size limit in settings).
-- Half-day leave: applied in advance, must be approved. Deducts 0.5 days. An approved half-day allows a later check-in that is not counted as late. Leave type and morning/afternoon: to be confirmed.
+- Half-day leave: applied in advance, must be approved. Deducts 0.5 days. An approved half-day allows a later check-in that is not counted as late. See "Leave details" below.
 - Past-date leave requests are not allowed.
 - Carry-over: up to 3 unused days move to the next year. The rest is forfeited. The number is a setting.
 - If a leave type is used up, the employee may submit an unpaid leave request for admin decision. Do not block the request.
+
+### Leave details (decided in step 7)
+- Leave year: January to December.
+- Mid-year joiners are pro-rated: each type gets 6 x (months left in the year, counting the join month) / 12, rounded to the nearest half day. Example: joining in July gives 3 / 3 / 3.
+- Balances are created automatically for each person and year.
+- Half-day: any leave type, 0.5 days, employee picks Morning or Afternoon. Morning half: check-in on time until the end of lunch (2:00 PM). Required hours on a half-day: half of the normal required time (3h 45m).
+- A request cannot overlap another pending or approved request. A request cannot span two leave years.
+- Leave for today is allowed only if the person has not checked in today. Past dates are blocked.
+- A paid type cannot go below zero (pending requests count). Unpaid leave is offered when a type is used up and does not touch the balance.
+- Employees can cancel their own request while it is pending. Approved leave cannot be reversed in step 7.
+- Approved full-day leave marks those working days "On leave"; check-in on those days is blocked.
+- Documents: PDF, JPG, PNG up to 5 MB (settings).
+- Admins apply for leave the same way; the other admin decides.
+
+### Corrections (decided in step 7)
+- A correction adds a missing/wrong check-in and/or check-out time (marked as a correction, never replacing the device record), then the day is recalculated, including Late.
+- One pending correction per date.
 
 ## Approvals and escalation
 - HR admin approves all leave and corrections.
