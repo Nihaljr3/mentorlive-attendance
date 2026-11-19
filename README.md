@@ -29,6 +29,18 @@ Needs Node.js 20.9 or newer (`node -v` to check).
    ```
 5. Open http://localhost:3000
 
+## Create a user (first admin, or test users)
+
+Until step 4 adds this to the admin screen, create users with the script.
+It prints the employee code and a one-time setup link (48 hours, works once):
+
+```
+npm run create-user -- --role admin --name "Full Name" --email person@example.com
+```
+
+Roles: `admin`, `backup_admin`, `employee`. `--email` is optional (used for emails from step 4).
+It refuses to run when `APP_ENV=production` unless you add `--production`.
+
 ## Folder layout
 
 ```

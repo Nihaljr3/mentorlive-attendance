@@ -31,9 +31,14 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 
 ## Login
 - Employees log in with employee code and password. The code maps to a Supabase Auth email internally. Never show the internal email to the user.
-- New employees get a one-time setup link by email to set their own password. Link expiry: 48 hours (confirm).
+- Internal login email: <code in lowercase>@staff.mentorlive.in (e.g. mle-0001@staff.mentorlive.in). Never receives mail, never shown.
+- New employees get a one-time setup link by email to set their own password. Link expiry: 48 hours (setting). The link works once; issuing a new link cancels older ones.
+- Forgotten password: no self-service reset. The admin sends a new setup link.
+- Password rules: at least 8 characters, at least one letter and one number.
 - Passwords are never stored or logged by the app.
-- Lock out after 5 failed attempts (confirm).
+- Lock out after 5 failed attempts in a row. The lock lifts after 30 minutes (setting); an admin can unlock sooner. Wrong code and wrong password show the same message.
+- Login lasts 30 days from the last visit, or until the user logs out.
+- Public sign-up is disabled. Accounts are created only by an admin (or the setup script for the first admin).
 
 ## Employee codes
 - Generated automatically when an admin creates a user. Never reused.

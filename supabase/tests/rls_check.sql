@@ -317,6 +317,72 @@ do $$ begin
   end;
 end $$;
 
+-- ---------------------------------------------------------------------
+-- Step 3: login functions are server-only
+-- ---------------------------------------------------------------------
+select set_config('request.jwt.claims', '{"sub":"e0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$ begin
+  begin
+    perform public.login_clear_failures('MLE-0001');
+    raise exception 'FAIL: signed-in user can call login functions';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    perform * from public.setup_token_lookup(repeat('a', 64));
+    raise exception 'FAIL: signed-in user can look up setup links';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    perform public.provision_profile(gen_random_uuid(), 'admin', 'Sneaky');
+    raise exception 'FAIL: signed-in user can create profiles';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  if exists (select 1 from public.setup_tokens) then
+    raise exception 'FAIL: employee can see setup tokens';
+  end if;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- Lockout: 4 failures = not locked, 5th = locked, success clears it.
+do $$
+declare v timestamptz; i integer;
+begin
+  for i in 1..4 loop
+    v := public.login_register_failure('mle-9990');
+    if v is not null then raise exception 'FAIL: locked after only % failures', i; end if;
+  end loop;
+  v := public.login_register_failure('MLE-9990');
+  if v is null or v < now() + interval '29 minutes' then raise exception 'FAIL: not locked for 30 minutes after 5 failures'; end if;
+  if public.login_lock_status('MLE-9990') is null then raise exception 'FAIL: lock status not reported'; end if;
+  perform public.login_clear_failures('MLE-9990');
+  if public.login_lock_status('MLE-9990') is not null then raise exception 'FAIL: lock not cleared'; end if;
+end $$;
+
+-- Setup links: single use, newer link cancels older one.
+do $$
+declare v_old text := repeat('1', 64); v_new text := repeat('2', 64); v_user uuid;
+begin
+  perform public.setup_token_issue('e0000000-0000-4000-8000-00000000000a', v_old, null);
+  perform public.setup_token_issue('e0000000-0000-4000-8000-00000000000a', v_new, null);
+  if exists (select 1 from public.setup_token_lookup(v_old)) then raise exception 'FAIL: older setup link still works'; end if;
+  if not exists (select 1 from public.setup_token_lookup(v_new)) then raise exception 'FAIL: new setup link not found'; end if;
+  v_user := public.setup_token_consume(v_new);
+  if v_user is distinct from 'e0000000-0000-4000-8000-00000000000a' then raise exception 'FAIL: setup link not consumed'; end if;
+  if public.setup_token_consume(v_new) is not null then raise exception 'FAIL: setup link worked twice'; end if;
+end $$;
+
+-- Provisioning assigns the right code type.
+insert into auth.users (id, aud, role, email) values
+  ('c0000000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'rls-test-c@example.invalid');
+do $$
+declare v_code text;
+begin
+  v_code := public.provision_profile('c0000000-0000-4000-8000-000000000001', 'backup_admin', 'Test Founder');
+  if v_code !~ '^MLA-[0-9]{4}$' then raise exception 'FAIL: backup admin got code %', v_code; end if;
+end $$;
+
 select 'ALL RLS CHECKS PASSED' as result;
 
 rollback;

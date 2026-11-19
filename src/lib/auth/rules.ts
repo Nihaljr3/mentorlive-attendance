@@ -1,0 +1,45 @@
+import { z } from "zod";
+
+// Login rules shared by server and browser (browser use is only for hints;
+// the server always re-checks).
+
+export const EMPLOYEE_CODE_PATTERN = /^ML[AE]-\d{4}$/;
+
+/** Trim and upper-case what the user typed, e.g. " mle-0001 " -> "MLE-0001". */
+export function normalizeCode(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+export const employeeCodeSchema = z
+  .string()
+  .transform(normalizeCode)
+  .pipe(z.string().regex(EMPLOYEE_CODE_PATTERN, "Enter your employee code, e.g. MLE-0001"));
+
+// Password rules (CLAUDE.md): at least 8 characters, one letter, one number.
+// 72 is the most Supabase Auth (bcrypt) will use.
+export const newPasswordSchema = z
+  .string()
+  .min(8, "Use at least 8 characters")
+  .max(72, "Use 72 characters or fewer")
+  .regex(/[A-Za-z]/, "Include at least one letter")
+  .regex(/\d/, "Include at least one number");
+
+export const loginSchema = z.object({
+  code: employeeCodeSchema,
+  // Not checked against the rules at login: just must be present.
+  password: z.string().min(1, "Enter your password").max(200),
+});
+
+export const setupSchema = z
+  .object({
+    token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "This setup link is not valid"),
+    password: newPasswordSchema,
+    confirm: z.string(),
+  })
+  .refine((v) => v.password === v.confirm, {
+    path: ["confirm"],
+    message: "Passwords do not match",
+  });
+
+/** How long a login lasts after the last visit. */
+export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
