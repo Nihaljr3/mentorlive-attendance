@@ -1,12 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { loadActiveUser } from "@/lib/auth/session";
 
 // POST: the Log out button. GET: used when a session is no longer valid
 // (e.g. account deactivated) to clear it and go back to login.
+// Admins land on the admin sign-in, everyone else on the employee sign-in.
 async function signOutAndRedirect(request: NextRequest, notice?: string) {
   const supabase = await createClient();
+  const { data } = await supabase.auth.getUser();
+  const user = data.user ? await loadActiveUser(supabase, data.user.id) : null;
   await supabase.auth.signOut();
-  const url = new URL("/login", request.url);
+  const url = new URL(user?.isAdmin ? "/login/admin" : "/login", request.url);
   if (notice) url.searchParams.set("notice", notice);
   return NextResponse.redirect(url, { status: 303 });
 }

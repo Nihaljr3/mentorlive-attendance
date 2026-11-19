@@ -5,6 +5,7 @@
   "buildCommand": null,
   "devCommand": null,
   "outputDirectory": null,
+  "regions": ["bom1"],
   "crons": [
     {
       "path": "/api/cron/daily",

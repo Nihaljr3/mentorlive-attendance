@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { login, type LoginState } from "./actions";
 import { FormError, inputClass, primaryButtonClass } from "@/components/auth-shell";
 
-export function LoginForm({ notice }: { notice?: string }) {
+export function LoginForm({ notice, portal = "employee" }: { notice?: string; portal?: "employee" | "admin" }) {
   const [state, formAction, pending] = useActionState<LoginState, FormData>(login, {});
 
   return (
@@ -15,10 +15,11 @@ export function LoginForm({ notice }: { notice?: string }) {
         </p>
       ) : null}
       <FormError message={state.error} />
+      <input type="hidden" name="portal" value={portal} />
 
       <div>
         <label htmlFor="code" className="text-sm font-medium text-ink">
-          Employee code
+          {portal === "admin" ? "Admin code" : "Employee code"}
         </label>
         <input
           id="code"
@@ -28,7 +29,7 @@ export function LoginForm({ notice }: { notice?: string }) {
           autoCapitalize="characters"
           autoComplete="username"
           spellCheck={false}
-          placeholder="MLE-0001"
+          placeholder={portal === "admin" ? "MLA-0001" : "MLE-0001"}
           defaultValue={state.code}
           required
           maxLength={20}

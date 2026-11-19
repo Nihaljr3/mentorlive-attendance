@@ -47,7 +47,7 @@ export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (!signedIn && !isPublic(pathname)) {
     const url = request.nextUrl.clone();
-    url.pathname = "/login";
+    url.pathname = pathname === "/admin" || pathname.startsWith("/admin/") ? "/login/admin" : "/login";
     url.search = "";
     const redirect = NextResponse.redirect(url);
     // keep any cookie changes (e.g. a cleared expired session)

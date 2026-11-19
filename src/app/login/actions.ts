@@ -9,6 +9,8 @@ import { loadActiveUser, homePathFor } from "@/lib/auth/session";
 
 export type LoginState = { error?: string; code?: string };
 
+export type Portal = "employee" | "admin";
+
 const INVALID = "Invalid employee code or password.";
 
 function lockedMessage(until: string) {
@@ -34,6 +36,17 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
     return { error: parsed.error.issues[0]?.message ?? INVALID, code: typedCode };
   }
   const { code, password } = parsed.data;
+
+  // Admins and employees have separate sign-in pages. The wrong page is refused before
+  // any password is tried (so it never counts as a failed attempt).
+  const portal: Portal = formData.get("portal") === "admin" ? "admin" : "employee";
+  const isAdminCode = code.startsWith("MLA-");
+  if (portal === "employee" && isAdminCode) {
+    return { error: "This is the employee sign-in. Admins: use the Admin sign-in link below.", code };
+  }
+  if (portal === "admin" && !isAdminCode) {
+    return { error: "This is the admin sign-in. Employees: use the Employee sign-in link below.", code };
+  }
   const admin = createAdminClient();
 
   // 1. Locked? Do not even try the password.

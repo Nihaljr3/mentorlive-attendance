@@ -1,9 +1,20 @@
 import Image from "next/image";
 
 // Centered card used by the login and setup screens.
-export function AuthShell({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+export function AuthShell({
+  title,
+  subtitle,
+  children,
+  variant = "employee",
+}: {
+  title: string;
+  subtitle?: string;
+  children: React.ReactNode;
+  variant?: "employee" | "admin";
+}) {
+  const admin = variant === "admin";
   return (
-    <div className="flex min-h-dvh flex-col bg-brand-soft">
+    <div className={`flex min-h-dvh flex-col ${admin ? "bg-brand-dark" : "bg-brand-soft"}`}>
       <main className="flex flex-1 items-center justify-center px-4 py-10">
         <div className="w-full max-w-sm">
           <div className="mb-6 flex flex-col items-center text-center">
@@ -15,7 +26,10 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
               className="rounded-xl"
               priority
             />
-            <p className="mt-3 text-sm font-semibold tracking-wide text-brand">MENTORLIVE Attendance</p>
+            <p className={`mt-3 text-sm font-semibold tracking-wide ${admin ? "text-white" : "text-brand"}`}>MENTORLIVE Attendance</p>
+            {admin ? (
+              <span className="mt-2 inline-flex items-center rounded-full bg-coral px-3 py-0.5 text-xs font-semibold text-brand-dark">Admin area</span>
+            ) : null}
           </div>
           <div className="rounded-2xl border border-line bg-white p-6 shadow-sm">
             <h1 className="text-xl font-semibold text-ink">{title}</h1>

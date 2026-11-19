@@ -33,7 +33,7 @@ export async function setPassword(_prev: SetupState, formData: FormData): Promis
   // The link is the only proof of identity here: check it is still valid.
   const { data: rows, error: lookupErr } = await admin.rpc("setup_token_lookup", { p_token_hash: tokenHash });
   if (lookupErr) return { error: "Something went wrong. Please try again." };
-  const target = (rows as { user_id: string }[] | null)?.[0];
+  const target = (rows as { user_id: string; employee_code: string }[] | null)?.[0];
   if (!target) return { error: LINK_INVALID };
 
   // Use the link up first, so it can never set a password twice.
@@ -46,5 +46,5 @@ export async function setPassword(_prev: SetupState, formData: FormData): Promis
     return { error: "Your password could not be saved. Ask HR for a new setup link." };
   }
 
-  redirect("/login?notice=password-set");
+  redirect(target.employee_code.startsWith("MLA-") ? "/login/admin?notice=password-set" : "/login?notice=password-set");
 }
