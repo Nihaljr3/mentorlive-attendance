@@ -861,6 +861,36 @@ begin
   if v <> 3 then raise exception 'FAIL: carry-over changed on a second run (%)', v; end if;
 end $$;
 
+-- ---------------------------------------------------------------------
+-- Step 9: report data is admin-only and range-limited
+-- ---------------------------------------------------------------------
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare n integer;
+begin
+  select count(*) into n from public.admin_report_days(private.today_ist() - 6, private.today_ist() + 30)
+   where user_id = 'e0000000-0000-4000-8000-00000000000a';
+  if n <> 7 then raise exception 'FAIL: report should have 7 days for A (future cut off), got %', n; end if;
+  begin
+    perform * from public.admin_report_days(private.today_ist() - 400, private.today_ist());
+    raise exception 'FAIL: report range over 1 year accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"e0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$ begin
+  begin
+    perform * from public.admin_report_days(private.today_ist() - 6, private.today_ist());
+    raise exception 'FAIL: employee can read reports';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
 select 'ALL RLS CHECKS PASSED' as result;
 
 rollback;

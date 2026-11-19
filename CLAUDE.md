@@ -99,6 +99,12 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 ## Lates and pay
 - Every 3 late check-ins deduct half a day of pay.
 - Lates do NOT touch the leave balance.
+- (Step 9) Lates are counted per calendar month: 3-5 = 0.5 day, 6-8 = 1 day, and so on. Leftover lates do not carry over.
+- (Step 9) Pending and Incomplete days are never deducted automatically; payroll lists them under "To resolve" so HR fixes them first.
+
+## Reports (decided in step 9)
+- Admins only. Location is never exported. Max range 1 year. Admins included, labelled, with a filter to hide them.
+- Excel: one sheet per report (monthly also has a day grid), title row with report, period and filters, frozen headers, file names like MENTORLIVE_Payroll_2026-11.xlsx.
 
 ## Leave
 - 18 days per year: sick 6, casual 6, personal 6. Each type has its own limit.
