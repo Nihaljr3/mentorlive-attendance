@@ -1,0 +1,322 @@
+-- =====================================================================
+-- MENTORLIVE Attendance · Step 2 · RLS and rules check
+--
+-- SAFE TO RUN: everything happens inside one transaction that is rolled
+-- back at the end. No test users or rows are left behind.
+--
+-- How to run on STAGING: Supabase dashboard > SQL Editor > paste this file > Run.
+-- Pass: the last result says "ALL RLS CHECKS PASSED".
+-- Fail: the editor shows an error starting with "FAIL:" naming the broken rule.
+-- =====================================================================
+begin;
+
+-- ---------------------------------------------------------------------
+-- Setup (as database owner): one HR admin, two employees
+-- ---------------------------------------------------------------------
+insert into auth.users (id, aud, role, email) values
+  ('a0000000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'rls-test-hr@example.invalid'),
+  ('e0000000-0000-4000-8000-00000000000a', 'authenticated', 'authenticated', 'rls-test-a@example.invalid'),
+  ('e0000000-0000-4000-8000-00000000000b', 'authenticated', 'authenticated', 'rls-test-b@example.invalid');
+
+insert into public.profiles (id, account_type, full_name, employee_code) values
+  ('a0000000-0000-4000-8000-000000000001', 'admin',    'Test HR',         null),
+  ('e0000000-0000-4000-8000-00000000000a', 'employee', 'Test Employee A', 'MLA-9999'),  -- client value must be ignored
+  ('e0000000-0000-4000-8000-00000000000b', 'employee', 'Test Employee B', null);
+
+do $$
+declare v_hr text; v_a text; v_b text;
+begin
+  select employee_code into v_hr from public.profiles where id = 'a0000000-0000-4000-8000-000000000001';
+  select employee_code into v_a  from public.profiles where id = 'e0000000-0000-4000-8000-00000000000a';
+  select employee_code into v_b  from public.profiles where id = 'e0000000-0000-4000-8000-00000000000b';
+  if v_hr !~ '^MLA-[0-9]{4}$' then raise exception 'FAIL: admin code format (%)', v_hr; end if;
+  if v_a  !~ '^MLE-[0-9]{4}$' then raise exception 'FAIL: employee code format / client code not ignored (%)', v_a; end if;
+  if v_b <= v_a then raise exception 'FAIL: employee codes not increasing (% then %)', v_a, v_b; end if;
+end $$;
+
+-- An employee can never be given an admin role.
+do $$ begin
+  begin
+    insert into public.user_roles (user_id, role_id) values ('e0000000-0000-4000-8000-00000000000b', 1);
+    raise exception 'FAIL: employee was given admin role';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+
+insert into public.user_roles (user_id, role_id) values
+  ('a0000000-0000-4000-8000-000000000001', 1),
+  ('e0000000-0000-4000-8000-00000000000a', 3),
+  ('e0000000-0000-4000-8000-00000000000b', 3);
+
+-- A role, once set, cannot be changed.
+do $$ begin
+  begin
+    update public.user_roles set role_id = 2 where user_id = 'e0000000-0000-4000-8000-00000000000a';
+    raise exception 'FAIL: role was changed';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+
+-- Attendance for A and B yesterday, with location.
+insert into public.attendance_days (id, user_id, work_date, status, first_check_in_at, last_check_out_at) values
+  ('d0000000-0000-4000-8000-00000000000a', 'e0000000-0000-4000-8000-00000000000a', private.today_ist() - 1, 'present', now() - interval '30 hours', now() - interval '22 hours'),
+  ('d0000000-0000-4000-8000-00000000000b', 'e0000000-0000-4000-8000-00000000000b', private.today_ist() - 1, 'present', now() - interval '30 hours', now() - interval '22 hours');
+insert into public.attendance_events (id, attendance_day_id, user_id, event_type, occurred_at) values
+  ('f0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-00000000000a', 'e0000000-0000-4000-8000-00000000000a', 'check_in', now() - interval '30 hours'),
+  ('f0000000-0000-4000-8000-00000000000b', 'd0000000-0000-4000-8000-00000000000b', 'e0000000-0000-4000-8000-00000000000b', 'check_in', now() - interval '30 hours');
+insert into public.attendance_event_locations (event_id, latitude, longitude, accuracy_m, distance_from_office_m) values
+  ('f0000000-0000-4000-8000-00000000000a', 11.2415, 76.1768, 10, 5),
+  ('f0000000-0000-4000-8000-00000000000b', 11.2415, 76.1768, 10, 5);
+
+-- ---------------------------------------------------------------------
+-- As EMPLOYEE A
+-- ---------------------------------------------------------------------
+select set_config('request.jwt.claims', '{"sub":"e0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+
+do $$
+declare n integer; v_days numeric; v_next_monday date := (date_trunc('week', private.today_ist() + 7))::date;
+begin
+  -- Reads: only own rows
+  select count(*) into n from public.profiles;
+  if n <> 1 then raise exception 'FAIL: employee sees % profiles (expected 1)', n; end if;
+
+  select count(*) into n from public.user_roles;
+  if n <> 1 then raise exception 'FAIL: employee sees % user_roles rows (expected 1)', n; end if;
+
+  select count(*) into n from public.attendance_days;
+  if n <> 1 then raise exception 'FAIL: employee sees % attendance days (expected 1)', n; end if;
+
+  select count(*) into n from public.attendance_days where user_id = 'e0000000-0000-4000-8000-00000000000b';
+  if n <> 0 then raise exception 'FAIL: employee sees another employee''s attendance'; end if;
+
+  select count(*) into n from public.attendance_events;
+  if n <> 1 then raise exception 'FAIL: employee sees % attendance events (expected 1)', n; end if;
+
+  select count(*) into n from public.attendance_event_locations;
+  if n <> 0 then raise exception 'FAIL: employee can see location data'; end if;
+
+  select count(*) into n from public.audit_log;
+  if n <> 0 then raise exception 'FAIL: employee can see the audit log'; end if;
+
+  select count(*) into n from public.login_lockouts;
+  if n <> 0 then raise exception 'FAIL: employee can see login lockouts'; end if;
+
+  -- Writes that must silently affect nothing
+  update public.settings set geofence_radius_m = 5000;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: employee changed settings'; end if;
+
+  update public.profiles set full_name = 'Hacked';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: employee changed a profile'; end if;
+
+  update public.attendance_days set status = 'present', is_late = false;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: employee changed attendance'; end if;
+
+  -- Writes that must be refused
+  begin
+    insert into public.attendance_days (user_id, work_date, status)
+    values ('e0000000-0000-4000-8000-00000000000a', private.today_ist(), 'present');
+    raise exception 'FAIL: employee wrote attendance directly';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  begin
+    insert into public.holidays (holiday_date, name) values (private.today_ist() + 30, 'Fake');
+    raise exception 'FAIL: employee added a holiday';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  begin
+    insert into public.leave_balances (user_id, leave_type_id, leave_year, entitled_days)
+    select 'e0000000-0000-4000-8000-00000000000a', id, 2026, 99 from public.leave_types where key = 'sick';
+    raise exception 'FAIL: employee set their own leave balance';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  -- Leave: valid request for next Monday
+  insert into public.leave_requests (leave_type_id, start_date, end_date, reason, days)
+  select id, v_next_monday, v_next_monday, 'RLS test', 99 from public.leave_types where key = 'casual'
+  returning days into v_days;
+  if v_days <> 1 then  -- one working day, whatever the client sent
+    raise exception 'FAIL: leave days not calculated by the database (got %)', v_days;
+  end if;
+
+  begin
+    insert into public.leave_requests (leave_type_id, start_date, end_date, reason)
+    select id, private.today_ist() - 1, private.today_ist() - 1, 'past' from public.leave_types where key = 'casual';
+    raise exception 'FAIL: past-date leave was accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  begin
+    insert into public.leave_requests (user_id, leave_type_id, start_date, end_date, reason)
+    select 'e0000000-0000-4000-8000-00000000000b', id, v_next_monday, v_next_monday, 'for B' from public.leave_types where key = 'casual';
+    raise exception 'FAIL: employee requested leave for someone else';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  begin
+    insert into public.leave_requests (leave_type_id, start_date, end_date, reason, status)
+    select id, v_next_monday, v_next_monday, 'pre-approved', 'approved' from public.leave_types where key = 'casual';
+    raise exception 'FAIL: employee submitted an already-approved request';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  begin
+    insert into public.leave_requests (leave_type_id, start_date, end_date, reason)
+    select id, v_next_monday, v_next_monday, '   ' from public.leave_types where key = 'casual';
+    raise exception 'FAIL: leave without a reason was accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  update public.leave_requests set status = 'approved';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: employee approved their own leave'; end if;
+
+  delete from public.leave_requests;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: employee deleted a leave request'; end if;
+
+  -- Corrections: today is inside the window, 10 days ago is not
+  insert into public.correction_requests (work_date, requested_check_out_at, reason)
+  values (private.today_ist(), (private.today_ist()::text || ' 17:00')::timestamp at time zone 'Asia/Kolkata', 'Forgot to check out');
+
+  begin
+    insert into public.correction_requests (work_date, requested_check_out_at, reason)
+    values (private.today_ist() - 10, ((private.today_ist() - 10)::text || ' 17:00')::timestamp at time zone 'Asia/Kolkata', 'late');
+    raise exception 'FAIL: correction outside the window was accepted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  -- Balance view works and shows only own rows
+  select count(*) into n from public.leave_balance_summary where user_id <> 'e0000000-0000-4000-8000-00000000000a';
+  if n <> 0 then raise exception 'FAIL: balance view shows other employees'; end if;
+end $$;
+
+reset role;
+
+-- ---------------------------------------------------------------------
+-- As an ANONYMOUS visitor (not signed in)
+-- ---------------------------------------------------------------------
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+set local role anon;
+do $$ begin
+  begin
+    perform 1 from public.profiles limit 1;
+    raise exception 'FAIL: anonymous visitor can read profiles';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    perform 1 from public.settings limit 1;
+    raise exception 'FAIL: anonymous visitor can read settings';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------------
+-- As HR ADMIN
+-- ---------------------------------------------------------------------
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+
+do $$
+declare n integer; v_by uuid; v_own uuid; v_next_monday date := (date_trunc('week', private.today_ist() + 7))::date;
+begin
+  select count(*) into n from public.profiles where id::text like 'e0000000%' or id::text like 'a0000000%';
+  if n <> 3 then raise exception 'FAIL: admin sees % test profiles (expected 3)', n; end if;
+
+  select count(*) into n from public.attendance_event_locations where event_id::text like 'f0000000%';
+  if n <> 2 then raise exception 'FAIL: admin cannot see location data'; end if;
+
+  select count(*) into n from public.audit_log where record_id like 'e0000000%' or record_id like 'd0000000%';
+  if n = 0 then raise exception 'FAIL: changes were not written to the audit log'; end if;
+
+  -- Approve employee A's leave: decided_by comes from the session
+  update public.leave_requests set status = 'approved', decided_by = 'e0000000-0000-4000-8000-00000000000b'
+  where user_id = 'e0000000-0000-4000-8000-00000000000a';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FAIL: admin could not approve leave (% rows)', n; end if;
+  select decided_by into v_by from public.leave_requests where user_id = 'e0000000-0000-4000-8000-00000000000a';
+  if v_by <> 'a0000000-0000-4000-8000-000000000001' then raise exception 'FAIL: decided_by not taken from session'; end if;
+
+  -- A decided request cannot be changed again
+  begin
+    update public.leave_requests set status = 'rejected' where user_id = 'e0000000-0000-4000-8000-00000000000a';
+    raise exception 'FAIL: decided request was changed';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  -- Admin cannot change anything but the decision
+  begin
+    update public.correction_requests set status = 'approved', reason = 'edited'
+    where user_id = 'e0000000-0000-4000-8000-00000000000a';
+    raise exception 'FAIL: admin edited the request itself';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  -- No one can approve their own leave
+  insert into public.leave_requests (leave_type_id, start_date, end_date, reason)
+  select id, v_next_monday, v_next_monday, 'HR own leave' from public.leave_types where key = 'casual'
+  returning id into v_own;
+  update public.leave_requests set status = 'approved' where id = v_own;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: admin approved their own leave'; end if;
+
+  -- Codes are locked
+  begin
+    update public.profiles set employee_code = 'MLE-0500' where id = 'e0000000-0000-4000-8000-00000000000a';
+    raise exception 'FAIL: employee code was changed';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+
+  -- Admin can edit settings
+  update public.settings set geofence_radius_m = 80;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FAIL: admin could not update settings'; end if;
+
+  -- Admin cannot delete attendance or rewrite the audit log
+  delete from public.attendance_days where user_id = 'e0000000-0000-4000-8000-00000000000a';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: admin deleted attendance'; end if;
+
+  update public.audit_log set new_data = null;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: admin changed the audit log'; end if;
+end $$;
+
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ---------------------------------------------------------------------
+-- Even the database owner / server cannot delete attendance or edit audit
+-- ---------------------------------------------------------------------
+do $$ begin
+  begin
+    delete from public.attendance_days where id = 'd0000000-0000-4000-8000-00000000000a';
+    raise exception 'FAIL: attendance row was deleted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    update public.attendance_events set occurred_at = now() where id = 'f0000000-0000-4000-8000-00000000000a';
+    raise exception 'FAIL: check-in time was edited';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    delete from public.audit_log where true;
+    raise exception 'FAIL: audit log was deleted';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    update public.audit_log set actor_id = null where true;
+    raise exception 'FAIL: audit log was edited';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+
+select 'ALL RLS CHECKS PASSED' as result;
+
+rollback;

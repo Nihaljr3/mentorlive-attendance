@@ -36,7 +36,14 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - Lock out after 5 failed attempts (confirm).
 
 ## Employee codes
-- Generated automatically when an admin creates an employee. Format: MLV-0001, MLV-0002, and so on. Never reused.
+- Generated automatically when an admin creates a user. Never reused.
+- Admins (HR and backup founder admin): MLA-0001, MLA-0002, and so on.
+- Employees: MLE-0001, MLE-0002, and so on.
+- Admin and employee codes are separate sequences, always 4 digits.
+- An employee can never be made an admin. A user's role is fixed when the account is created.
+
+## Timezone
+- All dates and times use IST (Asia/Kolkata).
 
 ## Office location
 - Pin: latitude 11.2415435, longitude 76.1768512 (Mampad, Kerala)
