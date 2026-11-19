@@ -37,6 +37,8 @@ The Vercel project `mentor-3eac/mentorlive-attendance` already exists and deploy
 4. Domain: *Project > Settings > Domains > Add* `attendance.mentorlive.in`. Vercel shows a **CNAME** record (`attendance` → `cname.vercel-dns.com`). Add it where mentorlive.in's DNS is managed. Wait for "Valid configuration".
 5. In Supabase (production) *Authentication > URL configuration*: Site URL `https://attendance.mentorlive.in`.
 
+- [x] Done 19 Nov 2026: `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET` saved as Secret; all production variables are Production-only (not Preview); `NEXT_PUBLIC_APP_URL` = the vercel.app address until the domain is connected. Because both secrets were readable before, rotate them when convenient (new service key in Supabase > Project Settings > API; new random CRON_SECRET).
+
 ## 4. First admins (Claude, on the day the site is live)
 Names and emails are agreed (HR admin = MLA-0001, backup founder admin = MLA-0002); they are kept out of this file.
 Create them only once `attendance.mentorlive.in` works, because the setup links expire after 48 hours.
