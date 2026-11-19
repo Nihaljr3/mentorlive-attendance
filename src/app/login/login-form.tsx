@@ -6,6 +6,8 @@ import { FormError, inputClass, primaryButtonClass } from "@/components/auth-she
 
 export function LoginForm({ notice, portal = "employee" }: { notice?: string; portal?: "employee" | "admin" }) {
   const [state, formAction, pending] = useActionState<LoginState, FormData>(login, {});
+  const codeError = state.fieldErrors?.code;
+  const passwordError = state.fieldErrors?.password;
 
   return (
     <form action={formAction} className="space-y-4" noValidate>
@@ -33,8 +35,15 @@ export function LoginForm({ notice, portal = "employee" }: { notice?: string; po
           defaultValue={state.code}
           required
           maxLength={20}
-          className={`${inputClass} uppercase`}
+          aria-invalid={Boolean(codeError)}
+          aria-describedby={codeError ? "code-error" : undefined}
+          className={`${inputClass} uppercase placeholder:normal-case`}
         />
+        {codeError ? (
+          <p id="code-error" className="mt-1 text-sm font-medium text-brand-dark">
+            {codeError}
+          </p>
+        ) : null}
       </div>
 
       <div>
@@ -48,15 +57,26 @@ export function LoginForm({ notice, portal = "employee" }: { notice?: string; po
           autoComplete="current-password"
           required
           maxLength={200}
+          aria-invalid={Boolean(passwordError)}
+          aria-describedby={passwordError ? "password-error" : undefined}
           className={inputClass}
         />
+        {passwordError ? (
+          <p id="password-error" className="mt-1 text-sm font-medium text-brand-dark">
+            {passwordError}
+          </p>
+        ) : null}
       </div>
 
       <button type="submit" disabled={pending} className={primaryButtonClass}>
         {pending ? "Logging in…" : "Log in"}
       </button>
 
-      <p className="text-center text-xs text-ink-muted">Forgot your password? Ask HR to send you a new setup link.</p>
+      <p className="text-center text-xs text-ink-muted">
+        {portal === "admin"
+          ? "Forgot your password? Ask the other admin to send you a new setup link."
+          : "Forgot your password? Ask HR to send you a new setup link."}
+      </p>
     </form>
   );
 }

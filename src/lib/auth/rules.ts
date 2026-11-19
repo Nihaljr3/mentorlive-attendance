@@ -16,10 +16,11 @@ export function normalizeCode(raw: string): string {
   return m ? `${m[1]}-${m[2].padStart(4, "0")}` : t;
 }
 
+// Messages are short inline hints shown under the field (the placeholder already shows an example).
 export const employeeCodeSchema = z
   .string()
   .transform(normalizeCode)
-  .pipe(z.string().regex(EMPLOYEE_CODE_PATTERN, "Enter your employee code, e.g. MLE-0001"));
+  .pipe(z.string().min(1, "Enter your code.").regex(EMPLOYEE_CODE_PATTERN, "That code does not look right."));
 
 // Password rules (CLAUDE.md): at least 8 characters, one letter, one number.
 // 72 is the most Supabase Auth (bcrypt) will use.
@@ -33,7 +34,7 @@ export const newPasswordSchema = z
 export const loginSchema = z.object({
   code: employeeCodeSchema,
   // Not checked against the rules at login: just must be present.
-  password: z.string().min(1, "Enter your password").max(200),
+  password: z.string().min(1, "Enter your password.").max(200, "That password does not look right."),
 });
 
 export const setupSchema = z

@@ -10,6 +10,7 @@ export const metadata: Metadata = { title: "Admin sign in · MENTORLIVE Attendan
 const NOTICES: Record<string, string> = {
   "password-set": "Your password is set. Log in with your admin code.",
   "logged-out": "You have been logged out.",
+  "password-changed": "Your password was changed. Log in with your new password.",
 };
 
 export default async function AdminLoginPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {

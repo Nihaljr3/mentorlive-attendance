@@ -7,11 +7,14 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadActiveUser, homePathFor } from "@/lib/auth/session";
 
-export type LoginState = { error?: string; code?: string };
+// error: a sign-in problem (wrong code/password, locked). fieldErrors: small hints under an empty or
+// badly formed field. Neither is a big warning banner for things like "wrong page".
+export type LoginState = { error?: string; fieldErrors?: { code?: string; password?: string }; code?: string };
 
 export type Portal = "employee" | "admin";
 
 const INVALID = "Invalid employee code or password.";
+const INVALID_ADMIN = "Invalid admin code or password.";
 
 function lockedMessage(until: string) {
   if (new Date(until).getFullYear() > 9000) {
@@ -33,19 +36,23 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   const typedCode = String(formData.get("code") ?? "").slice(0, 20);
 
   if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? INVALID, code: typedCode };
+    // Inline hints next to the field, not a banner. First message per field.
+    const fieldErrors: NonNullable<LoginState["fieldErrors"]> = {};
+    for (const issue of parsed.error.issues) {
+      const key = issue.path[0];
+      if ((key === "code" || key === "password") && !fieldErrors[key]) fieldErrors[key] = issue.message;
+    }
+    return { fieldErrors, code: typedCode };
   }
   const { code, password } = parsed.data;
 
-  // Admins and employees have separate sign-in pages. The wrong page is refused before
-  // any password is tried (so it never counts as a failed attempt).
+  // Admins and employees have separate sign-in pages. A code from the other kind is refused
+  // with the same plain "invalid" message, before any password is tried (so it never counts
+  // as a failed attempt and reveals nothing). People use the link under the form to switch.
   const portal: Portal = formData.get("portal") === "admin" ? "admin" : "employee";
   const isAdminCode = code.startsWith("MLA-");
-  if (portal === "employee" && isAdminCode) {
-    return { error: "This is the employee sign-in. Admins: use the Admin sign-in link below.", code };
-  }
-  if (portal === "admin" && !isAdminCode) {
-    return { error: "This is the admin sign-in. Employees: use the Employee sign-in link below.", code };
+  if ((portal === "employee" && isAdminCode) || (portal === "admin" && !isAdminCode)) {
+    return { error: portal === "admin" ? INVALID_ADMIN : INVALID, code };
   }
   const admin = createAdminClient();
 
@@ -63,7 +70,7 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
 
   if (signInErr || !signIn.user) {
     const { data: nowLocked } = await admin.rpc("login_register_failure", { p_code: code });
-    return { error: nowLocked ? lockedMessage(nowLocked as string) : INVALID, code };
+    return { error: nowLocked ? lockedMessage(nowLocked as string) : portal === "admin" ? INVALID_ADMIN : INVALID, code };
   }
 
   await admin.rpc("login_clear_failures", { p_code: code });

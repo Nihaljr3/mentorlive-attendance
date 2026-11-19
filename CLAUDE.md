@@ -33,7 +33,9 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - Employees log in with employee code and password. The code maps to a Supabase Auth email internally. Never show the internal email to the user.
 - Internal login email: <code in lowercase>@staff.mentorlive.in (e.g. mle-0001@staff.mentorlive.in). Never receives mail, never shown.
 - New employees get a one-time setup link by email to set their own password. Link expiry: 48 hours (setting). The link works once; issuing a new link cancels older ones.
-- Forgotten password: no self-service reset. The admin sends a new setup link.
+- Forgotten password: no self-service reset. HR (or, for an admin, the other admin) sends a new setup link.
+- Admins can change their OWN password while logged in (Admin sidebar > Change password): current password required (wrong tries count towards the same lockout), all sessions end on any password change and this browser is signed straight back in. Employees use the HR-assisted reset only.
+- Two sign-in pages: /login (employees, MLE codes) and /login/admin (admins, MLA codes). A code of the other kind gets the plain "invalid code or password" message, with no extra warning banners. Empty or badly formed fields show a small inline hint under the field. Codes are forgiving (MLA-2 = MLA-0002).
 - Password rules: at least 8 characters, at least one letter and one number.
 - Passwords are never stored or logged by the app.
 - Lock out after 5 failed attempts in a row. The lock lifts after 30 minutes (setting); an admin can unlock sooner. Wrong code and wrong password show the same message.

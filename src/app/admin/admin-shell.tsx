@@ -86,9 +86,16 @@ export function AdminShell({
 
       <div className="border-t border-white/15 p-4">
         <p className="truncate text-sm font-semibold text-white">{user.fullName}</p>
-        <p className="mb-3 text-xs text-white/80">
+        <p className="text-xs text-white/80">
           {user.code} · {user.roleLabel}
         </p>
+        <Link
+          href="/admin/account"
+          aria-current={pathname === "/admin/account" ? "page" : undefined}
+          className="mb-3 mt-1 inline-block text-xs font-semibold text-white underline underline-offset-2 hover:text-coral"
+        >
+          Change password
+        </Link>
         <form action="/logout" method="post">
           <button
             type="submit"
