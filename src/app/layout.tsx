@@ -12,7 +12,8 @@ const poppins = Poppins({
 export const metadata: Metadata = {
   title: "MENTORLIVE Attendance",
   description: "Attendance and leave for the MENTORLIVE team.",
-  icons: { icon: "/brand/mentor-live-symbol.png" },
+  icons: { icon: "/icon-192.png", apple: "/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "Attendance", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
