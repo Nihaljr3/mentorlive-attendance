@@ -57,3 +57,14 @@ public/brand/       official logos
 - `.env.local` holds secrets and is never committed.
 - The service role key is only used in `src/lib/supabase/admin.ts`, which cannot be imported by browser code.
 - Every table has Row Level Security. See `CLAUDE.md` for the full list.
+
+## Emails and the daily job (step 8)
+
+- Emails are sent with Resend. Set `RESEND_API_KEY` and `EMAIL_FROM` (an address on a domain verified in Resend).
+  Without them the app still works: emails are skipped and logged in the `email_log` table.
+- The daily job is `/api/cron/daily`, scheduled in `vercel.json` (13:30 UTC = 7:00 PM IST).
+  It needs `CRON_SECRET` (at least 32 random characters) in the Vercel project's environment variables;
+  Vercel sends it automatically. To run it by hand:
+  ```
+  curl -H "Authorization: Bearer <CRON_SECRET>" https://<your-site>/api/cron/daily
+  ```

@@ -131,6 +131,13 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - If a request is not actioned within 2 working days, escalate to the backup admin.
 - Corrections (regularization) must be submitted within 2 working days of the date.
 
+## Emails and daily jobs (decided in step 8)
+- Emails go through Resend from attendance@mentorlive.in to each person's contact email: setup link, request submitted (to HR admin; to backup admin if HR is the requester), decision (to the employee), escalation (to backup admin, HR copied), missed check-out reminder.
+- If email is not configured or fails, the action still succeeds; the attempt is logged in email_log.
+- One daily job at about 7:00 PM IST (Vercel Hobby cron), protected by CRON_SECRET: escalations, missed check-out reminders, leaver deactivation (day after the last working day), 1-year purge, new-year balances with carry-over, orphan document cleanup.
+- Carry-over: up to 3 unused days IN TOTAL (all paid types together) go into one pool and are added as extra casual days next year. The number is a setting.
+- 1-year purge deletes the person's attendance, locations, leave, corrections, balances, documents, setup links, lockout, role, profile, login, and all audit entries about them. A person still referenced as an approver of someone else's request is kept and reported.
+
 ## Leavers
 - Access ends on the last day (account deactivated, login blocked).
 - Records are kept for 1 year after exit, then deleted by a scheduled job.

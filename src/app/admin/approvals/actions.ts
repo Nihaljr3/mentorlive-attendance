@@ -5,6 +5,8 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { fail, formToObject, ok, type ActionState } from "@/lib/forms";
+import { formatDate } from "@/lib/dates";
+import { notifyDecision } from "@/lib/email/notify";
 
 const schema = z.object({
   kind: z.enum(["leave", "correction"]),
@@ -33,9 +35,20 @@ export async function decideRequest(_p: ActionState, fd: FormData): Promise<Acti
     .update({ status: decision, decision_note: note })
     .eq("id", id)
     .eq("status", "pending")
-    .select("id");
+    .select("*");
   if (error) return fail(error.message);
   if (!data?.length) return fail("This request is no longer pending, or it is your own request.");
+
+  const r = data[0] as Record<string, string | boolean | null>;
+  const summary =
+    kind === "leave"
+      ? r.is_half_day
+        ? `${formatDate(r.start_date as string)} (${r.half_day_session} half)`
+        : r.start_date === r.end_date
+          ? formatDate(r.start_date as string)
+          : `${formatDate(r.start_date as string)} – ${formatDate(r.end_date as string)}`
+      : formatDate(r.work_date as string);
+  await notifyDecision(kind, r.user_id as string, decision, summary, note);
 
   revalidatePath("/admin/approvals");
   revalidatePath("/admin");

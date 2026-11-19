@@ -6,7 +6,8 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { fail, ok, zodFieldErrors, type ActionState } from "@/lib/forms";
-import { todayIst } from "@/lib/dates";
+import { formatDate, todayIst } from "@/lib/dates";
+import { notifyRequestSubmitted } from "@/lib/email/notify";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date");
 const hm = z.union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a time")]);
@@ -75,6 +76,14 @@ export async function submitLeave(_p: ActionState, fd: FormData): Promise<Action
   });
   if (error) return fail(error.message);
 
+  const { data: t } = await supabase.from("leave_types").select("name").eq("id", rest.leave_type_id).single();
+  const when = parsed.data.is_half_day
+    ? `${formatDate(rest.start_date)} (${half_day_session} half)`
+    : rest.start_date === rest.end_date
+      ? formatDate(rest.start_date)
+      : `${formatDate(rest.start_date)} – ${formatDate(rest.end_date)}`;
+  await notifyRequestSubmitted("leave", me.id, `${t?.name ?? "Leave"}, ${when}`);
+
   revalidatePath("/me/requests");
   return ok("Leave request sent for approval.");
 }
@@ -114,6 +123,9 @@ export async function submitCorrection(_p: ActionState, fd: FormData): Promise<A
     reason,
   });
   if (error) return fail(error.message);
+
+  const times = [check_in && `check-in ${check_in}`, check_out && `check-out ${check_out}`].filter(Boolean).join(", ");
+  await notifyRequestSubmitted("correction", me.id, `${formatDate(work_date)}: ${times}`);
 
   revalidatePath("/me/requests");
   return ok("Correction sent for approval.");

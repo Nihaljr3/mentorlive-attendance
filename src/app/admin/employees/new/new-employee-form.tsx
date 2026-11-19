@@ -60,7 +60,7 @@ function Created() {
       <p className="text-base font-semibold text-brand">
         {state.data.name} created with code <span className="text-brand-dark">{state.data.code}</span>.
       </p>
-      <CopyLink link={state.data.link} expires={state.data.expires} name={state.data.name} />
+      <CopyLink link={state.data.link} expires={state.data.expires} name={state.data.name} emailed={state.data.emailed} />
       <Link href={`/admin/employees/${state.data.userId}`} className="inline-block text-sm font-semibold text-brand underline">
         Open {state.data.code}
       </Link>

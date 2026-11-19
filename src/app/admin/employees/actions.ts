@@ -8,6 +8,7 @@ import { provisionEmployee, setLoginBlocked } from "@/lib/admin/provision";
 import { employeeDetailsSchema, employeeUpdateSchema, leaverSchema, userIdSchema } from "@/lib/admin/schemas";
 import { fail, formToObject, ok, zodFieldErrors, type ActionState } from "@/lib/forms";
 import { formatDate, formatDateTime, todayIst } from "@/lib/dates";
+import { notifySetupLink } from "@/lib/email/notify";
 
 // Every action: check admin first, validate with Zod, user id from the session only.
 
@@ -19,14 +20,17 @@ export async function createEmployee(_prev: ActionState, formData: FormData): Pr
   try {
     const { userId, code } = await provisionEmployee(parsed.data, me.id);
     const link = await createSetupLink(userId, me.id);
+    const expires = formatDateTime(link.expiresAt);
+    const emailed = await notifySetupLink(userId, code, link.url, expires, false);
     revalidatePath("/admin/employees");
     revalidatePath("/admin");
     return ok(`Employee ${code} created.`, {
       code,
       name: parsed.data.full_name,
       link: link.url,
-      expires: formatDateTime(link.expiresAt),
+      expires,
       userId,
+      emailed: emailed ? "yes" : "no",
     });
   } catch (e) {
     return fail(e instanceof Error ? e.message : "Could not create the employee.");
@@ -105,10 +109,14 @@ export async function resendSetupLink(_prev: ActionState, formData: FormData): P
 
   try {
     const link = await createSetupLink(id, me.id);
+    const expires = formatDateTime(link.expiresAt);
+    const { data: p } = await supabase.from("profiles").select("employee_code").eq("id", id).single();
+    const emailed = await notifySetupLink(id, p?.employee_code ?? "", link.url, expires, true);
     revalidatePath(`/admin/employees/${id}`);
     return ok("New setup link created. Older links no longer work.", {
       link: link.url,
-      expires: formatDateTime(link.expiresAt),
+      expires,
+      emailed: emailed ? "yes" : "no",
     });
   } catch (e) {
     return fail(e instanceof Error ? e.message : "Could not create the link.");

@@ -4,7 +4,8 @@ import { publicEnv } from "@/lib/env";
 import { sessionCookieOptions } from "@/lib/supabase/cookie-options";
 
 // Pages anyone can open without logging in.
-const PUBLIC_PATHS = ["/login", "/setup", "/api/health"];
+// /api/cron is protected by CRON_SECRET instead of a login.
+const PUBLIC_PATHS = ["/login", "/setup", "/api/health", "/api/cron"];
 
 function isPublic(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));

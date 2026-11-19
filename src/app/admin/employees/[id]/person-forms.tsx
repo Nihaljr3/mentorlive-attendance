@@ -98,7 +98,7 @@ function LinkResult({ name }: { name: string }) {
       </p>
     );
   }
-  return <CopyLink link={state.data.link} expires={state.data.expires} name={name} />;
+  return <CopyLink link={state.data.link} expires={state.data.expires} name={name} emailed={state.data.emailed} />;
 }
 
 export function UnlockForm({ action, id }: { action: FormAction; id: string }) {

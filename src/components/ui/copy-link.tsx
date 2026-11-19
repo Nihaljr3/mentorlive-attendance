@@ -4,7 +4,7 @@ import { useState } from "react";
 import { buttonPrimary } from "./styles";
 
 // Shows a setup link with a Copy button. The link is shown only once; it is not stored.
-export function CopyLink({ link, expires, name }: { link: string; expires: string; name?: string }) {
+export function CopyLink({ link, expires, name, emailed }: { link: string; expires: string; name?: string; emailed?: string }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -23,8 +23,12 @@ export function CopyLink({ link, expires, name }: { link: string; expires: strin
         One-time setup link{name ? ` for ${name}` : ""}
       </p>
       <p className="mt-1 text-xs text-ink-muted">
-        Works once, until {expires} IST. Send it to the employee (e.g. WhatsApp). It will not be shown again; you can create a new
-        one from their page.
+        {emailed === "yes"
+          ? "Emailed to their contact email. "
+          : emailed === "no"
+            ? "Email could not be sent — copy the link and send it yourself (e.g. WhatsApp). "
+            : "Send it to the employee (e.g. WhatsApp). "}
+        Works once, until {expires} IST. It will not be shown again; you can create a new one from their page.
       </p>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
         <input

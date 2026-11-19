@@ -8,6 +8,7 @@ const serverSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
   SENTRY_DSN: z.string().optional(),
+  CRON_SECRET: z.string().min(32, "must be at least 32 characters").optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverSchema>;
@@ -19,6 +20,7 @@ function readServerEnv() {
     RESEND_API_KEY: process.env.RESEND_API_KEY || undefined,
     EMAIL_FROM: process.env.EMAIL_FROM || undefined,
     SENTRY_DSN: process.env.SENTRY_DSN || undefined,
+    CRON_SECRET: process.env.CRON_SECRET || undefined,
   });
 }
 

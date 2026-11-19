@@ -757,6 +757,110 @@ begin
   end if;
 end $$;
 
+-- ---------------------------------------------------------------------
+-- Step 8: daily jobs
+-- ---------------------------------------------------------------------
+-- jobs are server-only
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+do $$ begin
+  begin
+    perform * from public.job_purge_leavers();
+    raise exception 'FAIL: admin can run the purge job directly';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- escalation: a request sent 10 days ago
+insert into public.leave_requests (user_id, leave_type_id, start_date, end_date, reason, created_at)
+select 'e0000000-0000-4000-8000-00000000000b', id,
+       (date_trunc('week', private.today_ist() + 28))::date, (date_trunc('week', private.today_ist() + 28))::date,
+       'old request', now() - interval '10 days'
+from public.leave_types where key = 'sick';
+do $$
+declare n integer;
+begin
+  select count(*) into n from public.job_escalations() where user_id = 'e0000000-0000-4000-8000-00000000000b' and kind = 'leave';
+  if n <> 1 then raise exception 'FAIL: old request not escalated (% rows)', n; end if;
+  select count(*) into n from public.job_escalations() where user_id = 'e0000000-0000-4000-8000-00000000000b';
+  if n <> 0 then raise exception 'FAIL: request escalated twice'; end if;
+end $$;
+
+-- leaver D (left 500 days ago) with some records => deactivated, then purged
+insert into auth.users (id, aud, role, email) values
+  ('d0000000-0000-4000-8000-0000000000dd', 'authenticated', 'authenticated', 'rls-test-d@example.invalid');
+select public.provision_profile('d0000000-0000-4000-8000-0000000000dd', 'employee', 'Test Leaver');
+update public.profiles set join_date = private.today_ist() - 800, exit_date = private.today_ist() - 500
+ where id = 'd0000000-0000-4000-8000-0000000000dd';
+insert into public.attendance_days (id, user_id, work_date, status, first_check_in_at)
+values ('d0000000-0000-4000-8000-00000000d001', 'd0000000-0000-4000-8000-0000000000dd', private.today_ist() - 600, 'incomplete', now() - interval '600 days');
+insert into public.attendance_events (id, attendance_day_id, user_id, event_type, occurred_at)
+values ('d0000000-0000-4000-8000-00000000e001', 'd0000000-0000-4000-8000-00000000d001', 'd0000000-0000-4000-8000-0000000000dd', 'check_in', now() - interval '600 days');
+insert into public.attendance_event_locations (event_id, latitude, longitude, accuracy_m, distance_from_office_m)
+values ('d0000000-0000-4000-8000-00000000e001', 11.24, 76.17, 10, 5);
+
+do $$
+declare
+  d uuid := 'd0000000-0000-4000-8000-0000000000dd';
+  n integer;
+begin
+  if not exists (select 1 from public.job_deactivate_leavers() where user_id = d) then
+    raise exception 'FAIL: leaver not deactivated';
+  end if;
+  if exists (select 1 from public.job_deactivate_leavers() where user_id = d) then
+    raise exception 'FAIL: leaver deactivated twice';
+  end if;
+
+  if not exists (select 1 from public.job_purge_leavers() where user_id = d and outcome = 'purged') then
+    raise exception 'FAIL: leaver past retention not purged';
+  end if;
+  if exists (select 1 from public.profiles where id = d) then raise exception 'FAIL: profile still there'; end if;
+  if exists (select 1 from public.attendance_days where user_id = d) then raise exception 'FAIL: attendance still there'; end if;
+  if exists (select 1 from public.attendance_event_locations where event_id = 'd0000000-0000-4000-8000-00000000e001') then
+    raise exception 'FAIL: location still there';
+  end if;
+  select count(*) into n from public.audit_log
+   where record_id like 'd0000000-0000-4000-8000-0000000000dd%' or new_data->>'user_id' = d::text or old_data->>'user_id' = d::text
+      or record_id = 'd0000000-0000-4000-8000-00000000e001';
+  if n <> 0 then raise exception 'FAIL: % audit entries about the leaver remain', n; end if;
+
+  -- the purge does not touch people still employed
+  if not exists (select 1 from public.profiles where id = 'e0000000-0000-4000-8000-00000000000a') then
+    raise exception 'FAIL: purge removed an active employee';
+  end if;
+end $$;
+
+-- audit log still cannot be deleted outside the purge
+select set_config('app.purge_mode', '', true);
+do $$ begin
+  begin
+    delete from public.audit_log where true;
+    raise exception 'FAIL: audit log deletable outside the purge';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+
+-- carry-over: A has last year's full 18 unused => 3 extra casual days this year
+select private.ensure_leave_balances('e0000000-0000-4000-8000-00000000000a', private.leave_year_of(private.today_ist()) - 1);
+update public.leave_balances set entitled_days = 6
+ where user_id = 'e0000000-0000-4000-8000-00000000000a' and leave_year = private.leave_year_of(private.today_ist()) - 1;
+do $$
+declare v numeric;
+begin
+  perform public.job_year_balances();
+  select carried_over_days into v from public.leave_balances b join public.leave_types t on t.id = b.leave_type_id
+   where b.user_id = 'e0000000-0000-4000-8000-00000000000a' and t.key = 'casual'
+     and b.leave_year = private.leave_year_of(private.today_ist());
+  if v <> 3 then raise exception 'FAIL: carry-over should be 3, got %', v; end if;
+  perform public.job_year_balances();  -- safe to run again
+  select carried_over_days into v from public.leave_balances b join public.leave_types t on t.id = b.leave_type_id
+   where b.user_id = 'e0000000-0000-4000-8000-00000000000a' and t.key = 'casual'
+     and b.leave_year = private.leave_year_of(private.today_ist());
+  if v <> 3 then raise exception 'FAIL: carry-over changed on a second run (%)', v; end if;
+end $$;
+
 select 'ALL RLS CHECKS PASSED' as result;
 
 rollback;
