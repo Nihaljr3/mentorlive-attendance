@@ -34,14 +34,17 @@ export function AbsentButton({
   return (
     <ActionForm
       action={action}
-      confirm={absent ? `Mark ${name} absent for this day?` : `Remove the absence for ${name}? The day goes back to Pending.`}
-      className="text-right"
+      confirm={
+        absent
+          ? { title: `Mark ${name} absent?`, description: "This day will be recorded as absent, with your name. You can undo it later.", confirmLabel: "Mark absent", tone: "danger" }
+          : { title: `Remove the absence for ${name}?`, description: "The day goes back to Pending.", confirmLabel: "Remove absence" }
+      }
     >
       <input type="hidden" name="user_id" value={userId} />
       <input type="hidden" name="work_date" value={date} />
       <input type="hidden" name="absent" value={String(absent)} />
       <SubmitButton className={buttonSmall} pendingText="Saving…">
-        {absent ? "Mark absent" : "Undo absent"}
+        {absent ? "Mark absent" : "Undo"}
       </SubmitButton>
     </ActionForm>
   );

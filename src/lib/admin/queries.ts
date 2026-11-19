@@ -116,3 +116,13 @@ export async function activeDepartments() {
 export function roleLabel(roleKey: string) {
   return roleKey === "backup_admin" ? "Backup admin" : roleKey === "admin" ? "HR admin" : "Employee";
 }
+
+/** Leave + correction requests waiting for a decision (for the sidebar badge). Admin only (RLS). */
+export async function pendingRequestCount(): Promise<number> {
+  const supabase = await createClient();
+  const [{ count: leave }, { count: corrections }] = await Promise.all([
+    supabase.from("leave_requests").select("id", { count: "exact", head: true }).eq("status", "pending"),
+    supabase.from("correction_requests").select("id", { count: "exact", head: true }).eq("status", "pending"),
+  ]);
+  return (leave ?? 0) + (corrections ?? 0);
+}
