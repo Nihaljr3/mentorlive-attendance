@@ -21,7 +21,7 @@ export default async function MyAttendance() {
   const [{ data: s }, { data: holiday }, { data: days }, { data: leaveToday }] = await Promise.all([
     supabase
       .from("settings")
-      .select("check_in_opens_at, late_after, lunch_end, required_work_minutes, geofence_radius_m, working_weekdays")
+      .select("check_in_opens_at, late_after, lunch_end, required_work_minutes, geofence_radius_m, gps_max_accuracy_m, working_weekdays")
       .single(),
     supabase.from("holidays").select("name").eq("holiday_date", today).maybeSingle(),
     supabase
@@ -81,6 +81,7 @@ export default async function MyAttendance() {
         opensAt={hhmm(s.check_in_opens_at)}
         lateAfter={half === "morning" ? hhmm(s.lunch_end) : hhmm(s.late_after)}
         radiusM={s.geofence_radius_m}
+        gpsLimitM={s.gps_max_accuracy_m ?? 50}
         closedReason={closedReason}
         serverNow={Date.now()}
       />

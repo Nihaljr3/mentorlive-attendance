@@ -13,6 +13,7 @@ type Props = {
   opensAt: string; // "09:30"
   lateAfter: string; // "09:40"
   radiusM: number;
+  gpsLimitM: number; // accuracy the server needs; the browser stops waiting once it gets this good
   closedReason: string | null; // "Sunday is the weekly off" etc.
   serverNow: number; // ms, to correct a wrong phone clock in the timer
 };
@@ -24,9 +25,12 @@ function errorText(r: PunchResult): string {
     case "outside":
       return `You are ${r.distance_m} m from the office. Check-in works within ${r.limit_m} m. Move closer and try again.`;
     case "weak_gps":
+      if (r.accuracy_m && r.accuracy_m > 500) {
+        return `This device only gave a rough location (±${r.accuracy_m} m). Laptops and PCs have no GPS, so they cannot check in. Use your phone: turn Location on, allow "Precise location" for your browser, and try again.`;
+      }
       return r.accuracy_m && r.accuracy_m > 0
-        ? `GPS signal is weak (±${r.accuracy_m} m, needs ±${r.limit_m} m or better). Turn on precise location, move near a window, and try again.`
-        : "GPS signal is weak. Turn on precise location, move near a window, and try again.";
+        ? `GPS signal is weak (±${r.accuracy_m} m, needs ±${r.limit_m} m or better). Go outside or near a window, wait a few seconds, and try again.`
+        : "GPS signal is weak. Go outside or near a window, wait a few seconds, and try again.";
     case "too_early":
       return `Check-in opens at ${r.opens_at}.`;
     case "holiday":
@@ -58,23 +62,59 @@ function locationErrorText(err: GeolocationPositionError): string {
   return "Your location is not available. Turn on location (GPS) on your phone and try again.";
 }
 
-function getPosition(): Promise<GeolocationPosition> {
+/**
+ * Phones often give a rough first location (Wi-Fi / mobile tower, hundreds of metres) and
+ * sharpen it over the next few seconds as the GPS locks on. Instead of taking the first
+ * reading, watch for up to `maxWaitMs`, keep the most accurate one, and stop early as soon as
+ * it is accurate enough. The server still makes the final decision.
+ */
+function getBestPosition(
+  targetM: number,
+  maxWaitMs: number,
+  onProgress: (accuracyM: number) => void,
+): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
     if (!("geolocation" in navigator)) {
       reject({ code: 2, PERMISSION_DENIED: 1, TIMEOUT: 3 } as GeolocationPositionError);
       return;
     }
-    navigator.geolocation.getCurrentPosition(resolve, reject, {
-      enableHighAccuracy: true,
-      timeout: 20000,
-      maximumAge: 0,
-    });
+    let best: GeolocationPosition | null = null;
+    let finished = false;
+    let watchId = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (fn: () => void) => {
+      if (finished) return;
+      finished = true;
+      navigator.geolocation.clearWatch(watchId);
+      if (timer) clearTimeout(timer);
+      fn();
+    };
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!best || pos.coords.accuracy < best.coords.accuracy) best = pos;
+        onProgress(Math.round(best.coords.accuracy));
+        if (pos.coords.accuracy <= targetM) finish(() => resolve(pos));
+      },
+      (err) => {
+        // A blocked permission is final; other errors can recover if we already have a reading.
+        if (err.code === err.PERMISSION_DENIED || !best) finish(() => reject(err));
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: maxWaitMs },
+    );
+
+    timer = setTimeout(
+      () => finish(() => (best ? resolve(best) : reject({ code: 3, PERMISSION_DENIED: 1, TIMEOUT: 3 } as GeolocationPositionError))),
+      maxWaitMs,
+    );
   });
 }
 
 export function PunchCard(p: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState<false | "locating" | "saving">(false);
+  const [accuracy, setAccuracy] = useState<number | null>(null);
   const [, startTransition] = useTransition();
   const [msg, setMsg] = useState<Msg | null>(null);
   const [offset] = useState(() => p.serverNow - Date.now());
@@ -98,9 +138,10 @@ export function PunchCard(p: Props) {
     const kind = checkedIn ? "check_out" : "check_in";
     setMsg(null);
     setBusy("locating");
+    setAccuracy(null);
     let pos: GeolocationPosition;
     try {
-      pos = await getPosition();
+      pos = await getBestPosition(p.gpsLimitM, 20000, setAccuracy);
     } catch (e) {
       setBusy(false);
       setMsg({ kind: "error", text: locationErrorText(e as GeolocationPositionError) });
@@ -179,7 +220,7 @@ export function PunchCard(p: Props) {
             checkedIn ? "bg-coral text-brand-dark hover:brightness-95" : "bg-brand text-white hover:bg-brand-hover"
           }`}
         >
-          {busy === "locating" ? "Finding your location…" : busy === "saving" ? "Saving…" : checkedIn ? "Check out" : "Check in"}
+          {busy === "locating" ? (accuracy ? `Improving GPS… ±${accuracy} m` : "Finding your location…") : busy === "saving" ? "Saving…" : checkedIn ? "Check out" : "Check in"}
         </button>
       )}
 
