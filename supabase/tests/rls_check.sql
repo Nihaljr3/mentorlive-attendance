@@ -513,6 +513,72 @@ end $$;
 reset role;
 select set_config('request.jwt.claims', '', true);
 
+-- ---------------------------------------------------------------------
+-- Step 6: dashboard and absences
+-- ---------------------------------------------------------------------
+update public.profiles set join_date = private.today_ist() - 20
+ where id in ('e0000000-0000-4000-8000-00000000000b', 'a0000000-0000-4000-8000-000000000001');
+delete from public.holidays where holiday_date between private.today_ist() - 20 and private.today_ist();
+
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  b    uuid := 'e0000000-0000-4000-8000-00000000000b';
+  hr   uuid := 'a0000000-0000-4000-8000-000000000001';
+  past date := private.today_ist() - 2;
+  n    integer;
+begin
+  while not private.is_working_day(past) or past = private.today_ist() - 1 loop past := past - 1; end loop;
+
+  if not exists (select 1 from public.admin_needs_action() where user_id = b and work_date = past and status = 'pending') then
+    raise exception 'FAIL: pending day not listed in needs action';
+  end if;
+  select count(*) into n from public.admin_day_overview(private.today_ist());
+  if n < 2 then raise exception 'FAIL: day overview missing people'; end if;
+
+  if public.admin_set_absent(b, past, true) <> 'absent' then raise exception 'FAIL: mark absent'; end if;
+  if not exists (select 1 from public.attendance_days where user_id = b and work_date = past
+                 and status = 'absent' and absence_confirmed_by = hr) then
+    raise exception 'FAIL: absence not recorded with the admin';
+  end if;
+  begin
+    perform public.admin_set_absent(b, past, true);
+    raise exception 'FAIL: marked absent twice';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  if public.admin_set_absent(b, past, false) <> 'pending' then raise exception 'FAIL: undo absent'; end if;
+
+  begin
+    perform public.admin_set_absent(b, private.today_ist(), true);
+    raise exception 'FAIL: today marked absent';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    perform public.admin_set_absent(hr, past, true);
+    raise exception 'FAIL: admin marked own day absent';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub":"e0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$ begin
+  begin
+    perform * from public.admin_day_overview(private.today_ist());
+    raise exception 'FAIL: employee can see the day overview';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  begin
+    perform public.admin_set_absent('e0000000-0000-4000-8000-00000000000b', private.today_ist() - 3, true);
+    raise exception 'FAIL: employee can mark absences';
+  exception when others then if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
 select 'ALL RLS CHECKS PASSED' as result;
 
 rollback;

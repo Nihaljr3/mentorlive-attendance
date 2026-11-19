@@ -89,6 +89,13 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - Fake-GPS risk is accepted; admins can see each check-in's coordinates and accuracy.
 - Times always come from the server clock, never the device.
 
+## Admin dashboard (decided in step 6)
+- Only past working days can be marked absent (never today), and only on or after the join date and up to the last working day.
+- "Needs action" looks back 30 days.
+- An admin can undo "absent" (day returns to Pending). Both are audited. No one marks their own day.
+- Location: distance and accuracy shown; a "View on map" link opens Google Maps only when clicked.
+- Today's view refreshes every 60 seconds. Admins appear in the lists, labelled "Admin".
+
 ## Lates and pay
 - Every 3 late check-ins deduct half a day of pay.
 - Lates do NOT touch the leave balance.
