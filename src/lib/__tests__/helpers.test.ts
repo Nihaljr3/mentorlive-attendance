@@ -61,3 +61,15 @@ describe("login rules", () => {
     expect(newPasswordSchema.safeParse("a1").success).toBe(false);
   });
 });
+
+import { lateDeduction } from "../month-summary";
+
+describe("lateDeduction (3 lates = half a day, per month)", () => {
+  it("follows 3-5 = 0.5, 6-8 = 1", () => {
+    expect(lateDeduction(0, 3)).toEqual({ deductedDays: 0, untilNext: 3 });
+    expect(lateDeduction(2, 3)).toEqual({ deductedDays: 0, untilNext: 1 });
+    expect(lateDeduction(3, 3)).toEqual({ deductedDays: 0.5, untilNext: 3 });
+    expect(lateDeduction(5, 3)).toEqual({ deductedDays: 0.5, untilNext: 1 });
+    expect(lateDeduction(6, 3)).toEqual({ deductedDays: 1, untilNext: 3 });
+  });
+});

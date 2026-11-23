@@ -9,7 +9,9 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/states";
 import { AttendanceBadge, StatusBadge } from "@/components/ui/status-badge";
 import { cardClass } from "@/components/ui/styles";
-import { IconCalendar } from "@/components/icons";
+import { IconAlert, IconCalendar, IconCheck, IconLeave } from "@/components/icons";
+import { KpiCard } from "@/components/ui/kpi-card";
+import { lateDeduction } from "@/lib/month-summary";
 import { PunchCard } from "./punch-card";
 
 export const metadata: Metadata = { title: "My attendance · MENTORLIVE Attendance" };
@@ -34,10 +36,11 @@ export default async function MyAttendance() {
   const isoDow = ((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
   const since = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * 86400000).toISOString().slice(0, 10);
 
-  const [{ data: s }, { data: holiday }, { data: days }, { data: leaveToday }] = await Promise.all([
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const [{ data: s }, { data: holiday }, { data: days }, { data: leaveToday }, { data: monthDays }, { data: balances }] = await Promise.all([
     supabase
       .from("settings")
-      .select("check_in_opens_at, late_after, lunch_end, required_work_minutes, geofence_radius_m, gps_max_accuracy_m, working_weekdays")
+      .select("check_in_opens_at, late_after, lunch_end, required_work_minutes, geofence_radius_m, gps_max_accuracy_m, working_weekdays, lates_per_half_day_deduction, attendance_start_date")
       .single(),
     supabase.from("holidays").select("name").eq("holiday_date", today).maybeSingle(),
     supabase
@@ -53,6 +56,13 @@ export default async function MyAttendance() {
       .eq("status", "approved")
       .lte("start_date", today)
       .gte("end_date", today),
+    supabase
+      .from("attendance_days")
+      .select("work_date, first_check_in_at, is_late")
+      .eq("user_id", user.id)
+      .gte("work_date", monthStart)
+      .lte("work_date", today),
+    supabase.from("leave_balance_summary").select("remaining_days").eq("user_id", user.id).eq("leave_year", Number(today.slice(0, 4))),
   ]);
   if (!s) throw new Error("Settings not available");
 
@@ -78,6 +88,18 @@ export default async function MyAttendance() {
       : fullLeave
         ? "On approved leave today"
         : null;
+
+  // My month: only days on or after the tracking start count.
+  const trackedFrom = (s.attendance_start_date as string | null) ?? null;
+  const month = ((monthDays ?? []) as { work_date: string; first_check_in_at: string | null; is_late: boolean }[]).filter(
+    (d) => !trackedFrom || d.work_date >= trackedFrom,
+  );
+  const daysIn = month.filter((d) => d.first_check_in_at).length;
+  const lates = month.filter((d) => d.is_late).length;
+  const per = Number(s.lates_per_half_day_deduction) || 3;
+  const deduction = lateDeduction(lates, per);
+  const leaveLeft = (balances ?? []).reduce((sum, b) => sum + Number(b.remaining_days ?? 0), 0);
+  const monthName = new Intl.DateTimeFormat("en-IN", { month: "long", timeZone: "UTC" }).format(new Date(`${monthStart}T00:00:00Z`));
 
   const history = all.filter((d) => d.work_date !== today && d.work_date <= today);
 
@@ -130,6 +152,33 @@ export default async function MyAttendance() {
         // eslint-disable-next-line react-hooks/purity
         serverNow={Date.now()}
       />
+
+      <section aria-labelledby="month-heading" className="mt-6">
+        <h2 id="month-heading" className="mb-3 text-base font-semibold text-ink">
+          My {monthName}
+          {trackedFrom && trackedFrom > monthStart ? (
+            <span className="ml-2 text-xs font-normal text-ink-muted">from {formatDate(trackedFrom)}</span>
+          ) : null}
+        </h2>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <KpiCard label="Days checked in" value={daysIn} icon={<IconCheck className="h-5 w-5" />} tone="success" hint="This month" />
+          <KpiCard
+            label="Late check-ins"
+            value={lates}
+            icon={<IconAlert className="h-5 w-5" />}
+            tone={lates ? "warning" : "neutral"}
+            hint={deduction.deductedDays ? `${deduction.deductedDays} day${deduction.deductedDays === 1 ? "" : "s"} pay deducted` : "No pay deducted"}
+          />
+          <KpiCard
+            label="Before next deduction"
+            value={deduction.untilNext}
+            icon={<IconCalendar className="h-5 w-5" />}
+            tone={deduction.untilNext === 1 ? "danger" : "brand"}
+            hint={`More late ${deduction.untilNext === 1 ? "check-in" : "check-ins"} = half a day`}
+          />
+          <KpiCard label="Leave left" value={String(Number(leaveLeft.toFixed(1)))} icon={<IconLeave className="h-5 w-5" />} hint={`All types, ${today.slice(0, 4)}`} />
+        </div>
+      </section>
 
       <section className={`${cardClass} mt-6 overflow-hidden`} aria-labelledby="history-heading">
         <div className="border-b border-line p-4 sm:p-5">
