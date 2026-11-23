@@ -26,6 +26,21 @@ jobs:
         run: |
           [ -n "$DB_URL" ] || { echo "::error::Secret SUPABASE_DB_URL is not set"; exit 1; }
           [ -n "$PASS" ] || { echo "::error::Secret BACKUP_PASSPHRASE is not set"; exit 1; }
+          # Clear hints for common paste mistakes (the value itself is never printed).
+          case "$DB_URL" in
+            postgresql://*|postgres://*) ;;
+            SUPABASE_DB_URL=*) echo "::error::SUPABASE_DB_URL includes 'SUPABASE_DB_URL='. Paste only the postgresql://... string."; exit 1 ;;
+            \"*|'*) echo "::error::SUPABASE_DB_URL is wrapped in quotes. Paste it without quotes."; exit 1 ;;
+            " "*|*" "*) echo "::error::SUPABASE_DB_URL contains spaces. Paste only the postgresql://... string."; exit 1 ;;
+            *) echo "::error::SUPABASE_DB_URL must start with postgresql:// (Supabase > Connect > Session pooler)."; exit 1 ;;
+          esac
+          case "$DB_URL" in
+            *YOUR-PASSWORD*|*"[YOUR"*) echo "::error::SUPABASE_DB_URL still has [YOUR-PASSWORD] in it. Replace it with the database password."; exit 1 ;;
+          esac
+          case "$DB_URL" in
+            *pooler.supabase.com*) ;;
+            *) echo "::warning::SUPABASE_DB_URL is not a pooler address. Use Connect > Session pooler (the direct address needs IPv6, which GitHub runners lack)." ;;
+          esac
 
       - name: Install PostgreSQL 17 client
         run: |
