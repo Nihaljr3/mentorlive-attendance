@@ -30,7 +30,7 @@ jobs:
           case "$DB_URL" in
             postgresql://*|postgres://*) ;;
             SUPABASE_DB_URL=*) echo "::error::SUPABASE_DB_URL includes 'SUPABASE_DB_URL='. Paste only the postgresql://... string."; exit 1 ;;
-            \"*|'*) echo "::error::SUPABASE_DB_URL is wrapped in quotes. Paste it without quotes."; exit 1 ;;
+            [\"\x27]*) echo "::error::SUPABASE_DB_URL is wrapped in quotes. Paste it without quotes."; exit 1 ;;
             " "*|*" "*) echo "::error::SUPABASE_DB_URL contains spaces. Paste only the postgresql://... string."; exit 1 ;;
             *) echo "::error::SUPABASE_DB_URL must start with postgresql:// (Supabase > Connect > Session pooler)."; exit 1 ;;
           esac
