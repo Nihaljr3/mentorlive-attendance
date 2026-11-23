@@ -62,12 +62,15 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   const isToday = date === today;
 
   const supabase = await createClient();
-  const [{ data: rows, error }, { data: actions }, { data: holiday }, { data: trend }] = await Promise.all([
+  const [{ data: rows, error }, { data: actions }, { data: holiday }, { data: trend }, { data: tracking }] = await Promise.all([
     supabase.rpc("admin_day_overview", { p_date: date }),
     supabase.rpc("admin_needs_action"),
     supabase.from("holidays").select("name").eq("holiday_date", date).maybeSingle(),
     supabase.rpc("admin_report_days", { p_from: addDays(today, -(TREND_DAYS - 1)), p_to: today }),
+    supabase.from("settings").select("attendance_start_date").single(),
   ]);
+  const trackedFrom = (tracking?.attendance_start_date as string | null) ?? null;
+  const beforeTracking = Boolean(trackedFrom && date < trackedFrom);
   if (error) throw new Error(error.message);
 
   const people = (rows ?? []) as Row[];
@@ -192,7 +195,11 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
       {holiday || !expected.length ? (
         <p className={`${cardClass} mb-6 flex items-center gap-3 p-4 text-sm text-ink`}>
           <IconCalendar className="h-5 w-5 text-brand" />
-          {holiday ? `Holiday: ${holiday.name}. No one is expected to work.` : "Weekly off. No one is expected to work on this day."}
+          {holiday
+            ? `Holiday: ${holiday.name}. No one is expected to work.`
+            : beforeTracking && trackedFrom
+              ? `Attendance is tracked from ${formatDate(trackedFrom)}. Earlier days are not counted.`
+              : "Weekly off. No one is expected to work on this day."}
         </p>
       ) : (
         <section aria-label="Attendance figures" className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
