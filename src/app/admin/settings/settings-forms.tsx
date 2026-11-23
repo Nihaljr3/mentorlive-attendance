@@ -17,6 +17,7 @@ export type SettingsValues = {
   required_work_minutes: number;
   working_weekdays: number[];
   lates_per_half_day_deduction: number;
+  attendance_start_date: string | null;
   leave_carry_over_max_days: number;
   correction_window_working_days: number;
   escalation_after_working_days: number;
@@ -125,6 +126,15 @@ export function WorkingForm({ action, s }: { action: FormAction; s: SettingsValu
           defaultValues={s.working_weekdays.map(String)}
           help="Public holidays are also days off."
         />
+        <FormSection title="Tracking start" description="Days before this date are not tracked: never Pending, never in Needs action, reports or payroll.">
+          <Field
+            name="attendance_start_date"
+            label="Attendance tracked from"
+            type="date"
+            defaultValue={s.attendance_start_date ?? ""}
+            help="Leave empty to track from each person's join date."
+          />
+        </FormSection>
       </div>
       <Footer label="Save working times" />
     </ActionForm>

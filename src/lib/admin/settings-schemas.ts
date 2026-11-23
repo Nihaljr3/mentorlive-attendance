@@ -47,6 +47,11 @@ export const workingSchema = z
       .array(z.enum(["1", "2", "3", "4", "5", "6", "7"]))
       .min(1, "Choose at least one working day"),
     lates_per_half_day_deduction: int(1, 10, "a number"),
+    attendance_start_date: z
+      .string()
+      .trim()
+      .refine((v) => v === "" || /^d{4}-d{2}-d{2}$/.test(v), "Enter a date")
+      .transform((v) => (v === "" ? null : v)),
   })
   .refine((v) => v.late_after >= v.check_in_opens_at, {
     path: ["late_after"],
