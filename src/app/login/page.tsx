@@ -19,7 +19,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const { notice } = await searchParams;
 
   return (
-    <AuthShell title="Employee sign in" subtitle="Use your employee code (like MLE-0001) and password.">
+    <AuthShell title="Employee sign in" subtitle="Use your employee code and password.">
       <LoginForm portal="employee" notice={notice ? NOTICES[notice] : undefined} />
       <p className="mt-5 border-t border-line pt-4 text-center text-sm text-ink-muted">
         Admin or HR?{" "}
