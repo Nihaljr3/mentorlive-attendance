@@ -20,7 +20,7 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: P
   const { notice } = await searchParams;
 
   return (
-    <AuthShell variant="admin" title="Admin sign in" subtitle="HR and backup admin. Use your admin code (like MLA-0001).">
+    <AuthShell variant="admin" title="Admin sign in" subtitle="HR and backup admin. Use your admin code and password.">
       <LoginForm portal="admin" notice={notice ? NOTICES[notice] : undefined} />
       <p className="mt-5 border-t border-line pt-4 text-center text-sm text-ink-muted">
         Employee?{" "}
