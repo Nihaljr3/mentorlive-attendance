@@ -84,6 +84,8 @@ function getBestPosition(
     let best: GeolocationPosition | null = null;
     let finished = false;
     let watchId = 0;
+    // Assigned below, after finish() which clears it, is defined.
+    // eslint-disable-next-line prefer-const
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (fn: () => void) => {

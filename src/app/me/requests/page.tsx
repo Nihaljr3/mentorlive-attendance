@@ -97,11 +97,15 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
 
   // Documents: short-lived links, only for your own files (storage rules).
   const docLinks = new Map<string, string>();
-  for (const l of leaveRows) {
-    if (l.document_path) {
-      const { data } = await supabase.storage.from("leave-documents").createSignedUrl(l.document_path, 300);
-      if (data?.signedUrl) docLinks.set(l.id, data.signedUrl);
-    }
+  const withDocs = leaveRows.filter((l) => l.document_path);
+  if (withDocs.length) {
+    const { data: links } = await supabase.storage
+      .from("leave-documents")
+      .createSignedUrls(withDocs.map((l) => l.document_path as string), 300);
+    withDocs.forEach((l, n) => {
+      const url = links?.[n]?.signedUrl;
+      if (url) docLinks.set(l.id, url);
+    });
   }
 
   const minCorrection = new Date(Date.parse(`${today}T00:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10);

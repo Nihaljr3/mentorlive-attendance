@@ -9,11 +9,13 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { ChartContainer } from "@/components/ui/chart-container";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { buttonSecondary, cardClass, inputClass } from "@/components/ui/styles";
-import { IconAlert, IconCalendar, IconCheck, IconClock, IconLeave, IconRefresh, IconTrend, IconUserOff, IconUsers } from "@/components/icons";
+import { IconAlert, IconCalendar, IconCheck, IconClock, IconLeave, IconRefresh, IconUserOff, IconUsers } from "@/components/icons";
 import { setAbsent } from "./actions";
 import { AbsentButton, AutoRefresh } from "./dashboard-client";
 import { AttendanceTable, type OverviewRow } from "./attendance-table";
-import { C, DepartmentChart, LateChart, SplitChart, TrendChart, type DeptRow, type LateDay, type TrendDay } from "./overview-charts";
+import { SplitChart, type DeptRow, type LateDay, type TrendDay } from "./overview-charts";
+import { DepartmentChart, LateChart, TrendChart } from "./lazy-charts";
+import { C } from "./chart-colors";
 
 export const metadata: Metadata = { title: "Overview · MENTORLIVE Attendance" };
 

@@ -10,7 +10,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "create-user": "node --env-file=.env.local scripts/create-user.mts"
+    "create-user": "node --env-file=.env.local scripts/create-user.mts",
+    "lint": "eslint .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.0.0",
@@ -30,7 +32,10 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6",
     "tailwindcss": "^4.1.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.7"
   }
 }

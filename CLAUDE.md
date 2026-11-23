@@ -40,6 +40,7 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - Passwords are never stored or logged by the app.
 - Lock out after 5 failed attempts in a row. The lock lifts after 30 minutes (setting); an admin can unlock sooner. Wrong code and wrong password show the same message.
 - Login lasts 30 days from the last visit, or until the user logs out.
+- (Speed decision) Pages verify the login token locally (getClaims) instead of asking Supabase Auth each time. Inactive users and leavers are still blocked at once by the profile check; a session ended elsewhere (password change, admin action) can keep working until its token expires (up to 1 hour).
 - Public sign-up is disabled. Accounts are created only by an admin (or the setup script for the first admin).
 
 ## Managing employees (decided in step 4)

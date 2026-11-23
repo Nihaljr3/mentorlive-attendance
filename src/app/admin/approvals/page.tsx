@@ -86,11 +86,16 @@ export default async function ApprovalsPage() {
   const limit = s?.escalation_after_working_days ?? 2;
 
   const docLinks = new Map<string, string>();
-  for (const i of items) {
-    if (i.document_path) {
-      const { data: link } = await supabase.storage.from("leave-documents").createSignedUrl(i.document_path, 600);
-      if (link?.signedUrl) docLinks.set(i.id, link.signedUrl);
-    }
+  // One storage request for all documents (was one request per document).
+  const withDocs = items.filter((i) => i.document_path);
+  if (withDocs.length) {
+    const { data: links } = await supabase.storage
+      .from("leave-documents")
+      .createSignedUrls(withDocs.map((i) => i.document_path as string), 600);
+    withDocs.forEach((i, n) => {
+      const url = links?.[n]?.signedUrl;
+      if (url) docLinks.set(i.id, url);
+    });
   }
 
   type LeaveRow = {

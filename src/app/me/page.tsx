@@ -126,6 +126,8 @@ export default async function MyAttendance() {
         radiusM={s.geofence_radius_m}
         gpsLimitM={s.gps_max_accuracy_m ?? 50}
         closedReason={closedReason}
+        // Server component: renders once per request, so reading the clock here is intended.
+        // eslint-disable-next-line react-hooks/purity
         serverNow={Date.now()}
       />
 

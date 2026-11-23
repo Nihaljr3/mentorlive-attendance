@@ -5,18 +5,7 @@ import { ActionForm, Field, FormSection, SelectField, SubmitButton, TextareaFiel
 import { buttonSmall, errorClass, helpClass, labelClass } from "@/components/ui/styles";
 import { IconInfo } from "@/components/icons";
 import type { FormAction } from "@/lib/forms";
-
-/** Working days between two dates, counting only working weekdays that are not holidays. */
-function countWorkingDays(start: string, end: string, weekdays: number[], holidays: Set<string>): number {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) return 0;
-  let n = 0;
-  for (let t = Date.parse(`${start}T00:00:00Z`); t <= Date.parse(`${end}T00:00:00Z`) && n < 400; t += 86400000) {
-    const d = new Date(t);
-    const iso = ((d.getUTCDay() + 6) % 7) + 1;
-    if (weekdays.includes(iso) && !holidays.has(d.toISOString().slice(0, 10))) n++;
-  }
-  return n;
-}
+import { countWorkingDays } from "@/lib/working-days";
 
 // Clears the live-estimate state after a successful submit (the form itself is reset by ActionForm).
 function ResetOnSuccess({ onReset }: { onReset: () => void }) {
