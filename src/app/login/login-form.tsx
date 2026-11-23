@@ -31,13 +31,12 @@ export function LoginForm({ notice, portal = "employee" }: { notice?: string; po
           autoCapitalize="characters"
           autoComplete="username"
           spellCheck={false}
-          placeholder={portal === "admin" ? "MLA-0001" : "MLE-0001"}
           defaultValue={state.code}
           required
           maxLength={20}
           aria-invalid={Boolean(codeError)}
           aria-describedby={codeError ? "code-error" : undefined}
-          className={`${inputClass} uppercase placeholder:normal-case`}
+          className={`${inputClass} uppercase`}
         />
         {codeError ? (
           <p id="code-error" className="mt-1 text-sm font-medium text-brand-dark">
