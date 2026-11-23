@@ -68,6 +68,11 @@ function matches(r: OverviewRow, f: string): boolean {
   }
 }
 
+/** Same grouping as the department chart: admins without a department count as "Administration". */
+function deptLabel(r: { department: string | null; isAdmin: boolean }): string {
+  return r.department ?? (r.isAdmin ? "Administration" : "No department");
+}
+
 export function AttendanceTable({
   rows,
   date,
@@ -87,8 +92,8 @@ export function AttendanceTable({
   const [page, setPage] = useState(1);
 
   const departments = useMemo(() => {
-    const names = [...new Set(rows.map((r) => r.department).filter((d): d is string => Boolean(d)))].sort();
-    return [{ value: "all", label: "All departments" }, ...names.map((n) => ({ value: n, label: n })), ...(rows.some((r) => !r.department) ? [{ value: "none", label: "No department" }] : [])];
+    const names = [...new Set(rows.map(deptLabel))].sort();
+    return [{ value: "all", label: "All departments" }, ...names.map((n) => ({ value: n, label: n }))];
   }, [rows]);
 
   const filtered = useMemo(() => {
@@ -96,7 +101,7 @@ export function AttendanceTable({
     return rows.filter(
       (r) =>
         (!q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q)) &&
-        (dept === "all" || (dept === "none" ? !r.department : r.department === dept)) &&
+        (dept === "all" || deptLabel(r) === dept) &&
         matches(r, status),
     );
   }, [rows, query, dept, status]);
@@ -151,7 +156,7 @@ export function AttendanceTable({
       ),
     },
     { key: "id", header: "ID", cell: (r) => <span className="font-mono text-xs text-ink-muted">{r.code}</span> },
-    { key: "dept", header: "Department", cell: (r) => <span className="text-ink-muted">{r.department ?? "—"}</span> },
+    { key: "dept", header: "Department", cell: (r) => <span className="text-ink-muted">{deptLabel(r)}</span> },
     { key: "in", header: "Check-in", cell: (r) => formatTimeIst(r.firstIn) },
     { key: "out", header: "Check-out", cell: (r) => formatTimeIst(r.lastOut) },
     { key: "dur", header: "Duration", cell: (r) => formatMinutes(r.workedMinutes) },
@@ -196,7 +201,7 @@ export function AttendanceTable({
                 <div className="min-w-0">
                   <p className="truncate font-medium text-ink">{r.name}</p>
                   <p className="truncate text-xs text-ink-muted">
-                    {r.code} · {r.isAdmin ? "Administrator" : (r.department ?? "No department")}
+                    {r.code} · {deptLabel(r)}
                   </p>
                 </div>
               </div>

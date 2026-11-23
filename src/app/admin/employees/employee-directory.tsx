@@ -72,7 +72,7 @@ export function EmployeeDirectory({ people }: { people: Person[] }) {
           <Avatar name={p.fullName} />
           <div className="min-w-0">
             <p className="truncate font-medium text-ink hover:text-brand">{p.fullName}</p>
-            <p className="truncate text-xs text-ink-muted">{p.designation ?? p.contactEmail ?? "—"}</p>
+            {p.designation || p.contactEmail ? <p className="truncate text-xs text-ink-muted">{p.designation ?? p.contactEmail}</p> : null}
           </div>
         </Link>
       ),

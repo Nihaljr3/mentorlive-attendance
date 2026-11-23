@@ -177,7 +177,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
             value={num(b.remaining_days)}
             icon={<IconLeave />}
             tone={Number(b.remaining_days) <= 0 ? "danger" : "brand"}
-            hint={`of ${Number(b.entitled_days) + Number(b.carried_over_days)} days${Number(b.pending_days) ? ` · ${num(b.pending_days)} pending` : ""}`}
+            hint={`of ${num(Number(b.entitled_days) + Number(b.carried_over_days))} ${Number(b.entitled_days) + Number(b.carried_over_days) === 1 ? "day" : "days"}${Number(b.pending_days) ? ` · ${num(b.pending_days)} pending` : ""}`}
           />
         ))}
         {!bal.length ? <p className={`${cardClass} col-span-full p-4 text-sm text-ink-muted`}>No leave balance yet.</p> : null}

@@ -12,7 +12,7 @@ export function LinkTabs({
   label: string;
 }) {
   return (
-    <nav aria-label={label} className="mb-5 flex gap-1 overflow-x-auto border-b border-line">
+    <nav aria-label={label} className="mb-5 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {items.map((it) => {
         const on = it.key === active;
         return (

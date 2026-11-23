@@ -11,7 +11,7 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/states";
 import { RequestBadge, StatusBadge, type Tone } from "@/components/ui/status-badge";
 import { buttonPrimary, buttonSecondary, cardClass, inputClass, labelClass } from "@/components/ui/styles";
-import { IconDownload, IconFile, IconInfo } from "@/components/icons";
+import { IconDownload, IconInfo } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Reports · MENTORLIVE Attendance" };
 
@@ -36,6 +36,8 @@ function cellView(header: string, value: Cell) {
     return <StatusBadge tone={STATUS_TONES[value] ?? "neutral"}>{value}</StatusBadge>;
   }
   if ((header === "Late" || header === "Left early") && value === "Yes") return <StatusBadge tone={header === "Late" ? "warning" : "neutral"}>{header}</StatusBadge>;
+  // Codes and dates should never break across lines.
+  if (header === "Code" || /date|^day$/i.test(header)) return <span className="whitespace-nowrap">{value}</span>;
   return <>{value}</>;
 }
 
@@ -182,9 +184,6 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             <StatusBadge tone="info">
               {sheet.rows.length} {sheet.rows.length === 1 ? "row" : "rows"}
             </StatusBadge>
-            <a href={exportHref} className={buttonSecondary}>
-              <IconFile className="h-4 w-4" /> Excel (.xlsx)
-            </a>
           </div>
         </div>
 
