@@ -15,16 +15,20 @@ export type CurrentUser = {
 
 
 /**
- * The logged-in user, checked against Supabase Auth (not just the cookie),
- * with profile and role read through RLS. Returns null if not logged in,
+ * The logged-in user. The login token's signature and expiry are verified
+ * (getClaims; done locally when the project uses asymmetric signing keys), then
+ * profile and role are read through RLS, so inactive users and leavers are
+ * blocked at once. A session ended elsewhere (e.g. password change) stays
+ * usable until its token expires (up to 1 hour). Owner's choice, for speed. Returns null if not logged in,
  * or if the account is inactive / past its last day.
  * Cached per request.
  */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const supabase = await createClient();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) return null;
-  return loadActiveUser(supabase, auth.user.id);
+  const { data, error } = await supabase.auth.getClaims();
+  const userId = !error && typeof data?.claims?.sub === "string" ? data.claims.sub : null;
+  if (!userId) return null;
+  return loadActiveUser(supabase, userId);
 });
 
 type ServerClient = Awaited<ReturnType<typeof createClient>>;

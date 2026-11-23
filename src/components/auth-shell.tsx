@@ -31,7 +31,7 @@ export function AuthShell({
               <span className="mt-2 inline-flex items-center rounded-full bg-coral px-3 py-0.5 text-xs font-semibold text-brand-dark">Admin area</span>
             ) : null}
           </div>
-          <div className="rounded-2xl border border-line bg-white p-6 shadow-sm">
+          <div className="rounded-xl border border-line bg-surface p-6 shadow-[var(--shadow-card)]">
             <h1 className="text-xl font-semibold text-ink">{title}</h1>
             {subtitle ? <p className="mt-1 text-sm text-ink-muted">{subtitle}</p> : null}
             <div className="mt-5">{children}</div>
@@ -45,14 +45,14 @@ export function AuthShell({
 export function FormError({ message }: { message?: string }) {
   if (!message) return null;
   return (
-    <p role="alert" className="rounded-lg border border-coral bg-[#fff1ef] px-3 py-2 text-sm text-brand-dark">
+    <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-brand-dark">
       {message}
     </p>
   );
 }
 
 export const inputClass =
-  "mt-1 block h-11 w-full rounded-lg border border-line bg-white px-3 text-base text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30";
+  "mt-1 block h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-muted/70 transition focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 aria-[invalid=true]:border-danger";
 
 export const primaryButtonClass =
   "inline-flex h-11 w-full items-center justify-center rounded-lg bg-brand px-5 text-sm font-semibold text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60";

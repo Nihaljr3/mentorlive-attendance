@@ -4,11 +4,14 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { punch, type PunchResult } from "./actions";
 import { formatMinutes, formatTimeIst, workedMs, type PunchEvent } from "@/lib/attendance";
-import { badgeCoral, badgeSoft, cardClass } from "@/components/ui/styles";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { cardClass } from "@/components/ui/styles";
+import { IconAlert, IconCheck, IconInfo, IconLogin, IconLogout, IconSpinner } from "@/components/icons";
 
 type Props = {
   events: PunchEvent[];
   isLate: boolean;
+  isEarly: boolean;
   requiredMinutes: number;
   opensAt: string; // "09:30"
   lateAfter: string; // "09:40"
@@ -81,6 +84,8 @@ function getBestPosition(
     let best: GeolocationPosition | null = null;
     let finished = false;
     let watchId = 0;
+    // Assigned below, after finish() which clears it, is defined.
+    // eslint-disable-next-line prefer-const
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (fn: () => void) => {
@@ -133,6 +138,12 @@ export function PunchCard(p: Props) {
   const worked = useMemo(() => Math.floor(workedMs(p.events, now) / 60000), [p.events, now]);
   const pct = Math.min(100, Math.round((worked / p.requiredMinutes) * 100));
   const remaining = Math.max(0, p.requiredMinutes - worked);
+  // wall-clock time since the first check-in (to now while checked in, otherwise to the last check-out)
+  const elapsed = useMemo(() => {
+    if (!firstIn) return null;
+    const end = checkedIn ? now : lastOut ? new Date(lastOut).getTime() : now;
+    return Math.max(0, Math.floor((end - new Date(firstIn).getTime()) / 60000));
+  }, [firstIn, lastOut, checkedIn, now]);
 
   async function onPunch() {
     const kind = checkedIn ? "check_out" : "check_in";
@@ -170,89 +181,110 @@ export function PunchCard(p: Props) {
     startTransition(() => router.refresh());
   }
 
+  const state = p.closedReason ? "closed" : checkedIn ? "in" : firstIn ? "out" : "none";
+
   return (
-    <section className={`${cardClass} space-y-5`} aria-labelledby="today-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="today-heading" className="text-lg font-semibold text-brand">
-          Today
-        </h2>
-        {p.closedReason ? (
-          <span className={badgeSoft}>{p.closedReason}</span>
-        ) : checkedIn ? (
-          <span className={badgeSoft}>Checked in</span>
-        ) : firstIn ? (
-          <span className={badgeSoft}>Checked out</span>
-        ) : (
-          <span className={badgeSoft}>Not checked in</span>
-        )}
-      </div>
-
-      <div className="grid grid-cols-3 gap-3 text-center">
-        <Stat label="First in" value={formatTimeIst(firstIn)} flag={firstIn && p.isLate ? "Late" : undefined} />
-        <Stat label="Last out" value={formatTimeIst(lastOut)} />
-        <Stat label="Worked" value={formatMinutes(worked)} live={checkedIn} />
-      </div>
-
-      <div>
-        <div
-          className="h-3 overflow-hidden rounded-full bg-brand-soft"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          aria-label="Progress towards required hours"
-        >
-          <div className="h-full rounded-full bg-coral transition-[width]" style={{ width: `${pct}%` }} />
+    <div className="grid gap-6 lg:grid-cols-3">
+      <section className={`${cardClass} p-4 sm:p-6 lg:col-span-2`} aria-labelledby="today-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="today-heading" className="text-base font-semibold text-ink">
+              Today
+            </h2>
+            <p className="mt-0.5 text-sm text-ink-muted">
+              {state === "closed" ? p.closedReason : state === "in" ? "You are checked in." : state === "out" ? "You have checked out." : "You have not checked in yet."}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <StatusBadge tone={state === "closed" ? "neutral" : state === "in" ? "success" : state === "out" ? "info" : "neutral"}>
+              {state === "closed" ? "Day off" : state === "in" ? "Checked in" : state === "out" ? "Checked out" : "Not checked in"}
+            </StatusBadge>
+            {firstIn && p.isLate ? <StatusBadge tone="warning">Late</StatusBadge> : null}
+            {state === "out" && p.isEarly ? <StatusBadge tone="neutral">Left early</StatusBadge> : null}
+          </div>
         </div>
-        <p className="mt-1 text-xs text-ink-muted">
-          {remaining > 0
-            ? `${formatMinutes(remaining)} left of ${formatMinutes(p.requiredMinutes)} (lunch included)`
-            : `Required ${formatMinutes(p.requiredMinutes)} completed`}
-        </p>
-      </div>
 
-      {p.closedReason ? null : (
-        <button
-          type="button"
-          onClick={onPunch}
-          disabled={busy !== false}
-          className={`flex h-16 w-full items-center justify-center rounded-2xl text-lg font-bold shadow-sm transition disabled:cursor-wait disabled:opacity-70 ${
-            checkedIn ? "bg-coral text-brand-dark hover:brightness-95" : "bg-brand text-white hover:bg-brand-hover"
-          }`}
-        >
-          {busy === "locating" ? (accuracy ? `Improving GPS… ±${accuracy} m` : "Finding your location…") : busy === "saving" ? "Saving…" : checkedIn ? "Check out" : "Check in"}
-        </button>
-      )}
+        {p.closedReason ? null : (
+          <button
+            type="button"
+            onClick={onPunch}
+            disabled={busy !== false}
+            className={`mt-5 flex h-14 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold shadow-sm transition disabled:cursor-wait disabled:opacity-70 ${
+              checkedIn ? "bg-coral text-brand-dark hover:brightness-95" : "bg-brand text-white hover:bg-brand-hover"
+            }`}
+          >
+            {busy ? <IconSpinner className="h-5 w-5" /> : checkedIn ? <IconLogout className="h-5 w-5" /> : <IconLogin className="h-5 w-5" />}
+            {busy === "locating"
+              ? accuracy
+                ? `Improving GPS… ±${accuracy} m`
+                : "Finding your location…"
+              : busy === "saving"
+                ? "Saving…"
+                : checkedIn
+                  ? "Check out"
+                  : "Check in"}
+          </button>
+        )}
 
-      {msg ? (
-        <p
-          role={msg.kind === "ok" ? "status" : "alert"}
-          className={
-            msg.kind === "ok"
-              ? "rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand-dark"
-              : "rounded-lg border border-coral bg-[#fff1ef] px-3 py-2 text-sm text-brand-dark"
-          }
-        >
-          {msg.text}
-        </p>
-      ) : null}
+        {msg ? (
+          <p
+            role={msg.kind === "ok" ? "status" : "alert"}
+            className={`mt-4 flex items-start gap-2 rounded-lg px-3 py-2.5 text-sm text-brand-dark ${msg.kind === "ok" ? "bg-success-soft" : "bg-danger-soft"}`}
+          >
+            {msg.kind === "ok" ? <IconCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" /> : <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />}
+            <span>{msg.text}</span>
+          </p>
+        ) : null}
 
-      <p className="text-xs text-ink-muted">
-        Check-in opens {p.opensAt}; on time until {p.lateAfter}. You must be within {p.radiusM} m of the office. Your location is
-        read only when you tap the button.
-      </p>
-    </section>
+        <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <Stat label="First check-in" value={formatTimeIst(firstIn)} />
+          <Stat label="Last check-out" value={formatTimeIst(lastOut)} />
+          <Stat label="Since first check-in" value={elapsed === null ? "—" : formatMinutes(elapsed)} />
+          <Stat label="Worked" value={formatMinutes(worked)} strong />
+          <Stat label="Required" value={formatMinutes(p.requiredMinutes)} />
+          <Stat label="Remaining" value={remaining > 0 ? formatMinutes(remaining) : "Done"} />
+        </dl>
+
+        <div className="mt-5">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
+            <span>Progress towards required hours</span>
+            <span>{pct}%</span>
+          </div>
+          <div
+            className="mt-1.5 h-2 overflow-hidden rounded-full bg-brand-soft"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            aria-label="Progress towards required hours"
+          >
+            <div className={`h-full rounded-full transition-[width] ${pct >= 100 ? "bg-success" : "bg-brand"}`} style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1.5 text-xs text-ink-muted">Lunch is paid and counts as work time.</p>
+        </div>
+      </section>
+
+      <aside className={`${cardClass} h-fit p-4 sm:p-5`} aria-label="Attendance rules">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+          <IconInfo className="h-5 w-5 text-brand" /> How check-in works
+        </h2>
+        <ul className="mt-3 space-y-2.5 text-sm text-ink-muted">
+          <li>Check-in opens at {p.opensAt}. On time until {p.lateAfter}; later check-ins are marked late.</li>
+          <li>You must be within {p.radiusM} m of the office. The server checks this, not your phone.</li>
+          <li>Your location is read only when you tap the button, and only admins can see it.</li>
+          <li>Use your phone with Location on. Laptops and PCs have no GPS.</li>
+          <li>Forgot to check out? Send a correction under Leave &amp; corrections within 2 working days.</li>
+        </ul>
+      </aside>
+    </div>
   );
 }
 
-function Stat({ label, value, flag, live }: { label: string; value: string; flag?: string; live?: boolean }) {
+function Stat({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="rounded-xl bg-brand-soft/60 px-2 py-3">
-      <p className="text-xs text-ink-muted">{label}</p>
-      <p className="mt-0.5 text-base font-semibold text-ink" aria-live={live ? "off" : undefined}>
-        {value}
-      </p>
-      {flag ? <span className={`${badgeCoral} mt-1`}>{flag}</span> : null}
+    <div className="rounded-lg bg-canvas px-3 py-2.5">
+      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dd className={`mt-0.5 text-base ${strong ? "font-semibold text-brand" : "font-medium text-ink"}`}>{value}</dd>
     </div>
   );
 }
