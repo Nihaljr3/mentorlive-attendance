@@ -174,7 +174,7 @@ export function LeaveForm({ action, s }: { action: FormAction; s: SettingsValues
             min={1}
             max={20}
             defaultValue={s.document_max_mb ?? ""}
-            help="Empty means not decided yet."
+            help="Agreed limit is 5 MB. Empty means no size limit."
           />
         </FormSection>
         <CheckboxGroup

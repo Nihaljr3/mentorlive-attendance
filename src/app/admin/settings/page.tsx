@@ -69,7 +69,7 @@ export default async function SettingsPage() {
       <div className="lg:grid lg:grid-cols-[13rem_1fr] lg:gap-8">
         {/* section navigation: chips on phones, sticky list on desktop */}
         <nav aria-label="Settings sections" className="mb-6 lg:mb-0">
-          <ul className="flex gap-2 overflow-x-auto pb-1 lg:sticky lg:top-8 lg:block lg:space-y-1 lg:overflow-visible lg:pb-0">
+          <ul className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:sticky lg:top-8 lg:block lg:space-y-1 lg:overflow-visible lg:pb-0">
             {SECTIONS.map((sec) => (
               <li key={sec.id} className="shrink-0">
                 <a

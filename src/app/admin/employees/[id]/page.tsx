@@ -83,8 +83,8 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
           )}
         </div>
 
-        {/* right column: account summary and password link */}
-        <div className="space-y-6">
+        {/* right column: account summary and password link (shown first on phones) */}
+        <div className="order-first space-y-6 lg:order-none">
           <section className={`${cardClass} p-4 sm:p-5`} aria-label="Account summary">
             <div className="flex items-center gap-3">
               <Avatar name={person.fullName} size="lg" />

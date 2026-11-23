@@ -165,7 +165,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
               <IconCalendar className="h-4 w-4" /> {isToday ? "Today, " : ""}
               {formatDate(date)}
             </span>
-            <span aria-hidden>·</span>
+            <span aria-hidden className="hidden sm:inline">·</span>
             <span className="inline-flex items-center gap-1">
               <IconRefresh className="h-4 w-4" /> Updated {refreshed} IST{isToday ? " (refreshes every minute)" : ""}
             </span>

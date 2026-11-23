@@ -25,12 +25,12 @@ export function KpiCard({
   tone?: KpiTone;
 }) {
   return (
-    <div className={`${cardClass} flex items-start gap-3 p-4`}>
-      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${ICON_TONES[tone]}`}>{icon}</span>
+    <div className={`${cardClass} flex items-start gap-2.5 p-3 sm:gap-3 sm:p-4`}>
+      <span className={`flex h-8 w-8 shrink-0 sm:h-9 sm:w-9 items-center justify-center rounded-lg ${ICON_TONES[tone]}`}>{icon}</span>
       <div className="min-w-0">
-        <p className="text-xs font-medium text-ink-muted">{label}</p>
-        <p className="mt-0.5 text-2xl font-semibold leading-tight text-ink">{value}</p>
-        {hint ? <p className="mt-0.5 text-xs text-ink-muted">{hint}</p> : null}
+        <p className="text-xs font-medium leading-snug text-ink-muted">{label}</p>
+        <p className="mt-0.5 text-xl font-semibold leading-tight sm:text-2xl text-ink">{value}</p>
+        {hint ? <p className="mt-0.5 text-xs leading-snug text-ink-muted">{hint}</p> : null}
       </div>
     </div>
   );
