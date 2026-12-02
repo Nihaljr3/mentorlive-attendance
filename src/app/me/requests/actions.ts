@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fail, ok, zodFieldErrors, type ActionState } from "@/lib/forms";
 import { formatDate, todayIst } from "@/lib/dates";
 import { notifyRequestSubmitted } from "@/lib/email/notify";
+import { onDutyWhen } from "@/lib/on-duty";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date");
 const hm = z.union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a time")]);
@@ -131,9 +132,69 @@ export async function submitCorrection(_p: ActionState, fd: FormData): Promise<A
   return ok("Correction sent for approval.");
 }
 
+const onDutySchema = z
+  .object({
+    duty_type_id: z.uuid("Choose an on duty type"),
+    unit: z.enum(["days", "hours"], "Choose days or hours"),
+    start_date: ymd,
+    end_date: z.union([z.literal(""), ymd]),
+    start_time: hm,
+    end_time: hm,
+    reason: z.string().trim().min(1, "Enter a reason").max(1000, "Use 1000 characters or fewer"),
+  })
+  .refine((v) => v.unit === "days" || v.start_time !== "", { path: ["start_time"], message: "Enter the start time" })
+  .refine((v) => v.unit === "days" || v.end_time !== "", { path: ["end_time"], message: "Enter the end time" })
+  .refine((v) => v.unit === "days" || v.start_time === "" || v.end_time === "" || v.end_time > v.start_time, {
+    path: ["end_time"],
+    message: "Must be after the start time",
+  })
+  .transform((v) => ({
+    ...v,
+    end_date: v.unit === "hours" || v.end_date === "" ? v.start_date : v.end_date,
+    start_time: v.unit === "hours" ? v.start_time : null,
+    end_time: v.unit === "hours" ? v.end_time : null,
+  }))
+  .refine((v) => v.end_date >= v.start_date, { path: ["end_date"], message: "Must be on or after the start date" });
+
+// On duty: work away from the office (client visit, meeting...). The database checks the
+// dates (past dates only within the correction window), overlaps, and works out days/hours.
+export async function submitOnDuty(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const me = await requireUser();
+  const parsed = onDutySchema.safeParse({
+    duty_type_id: fd.get("duty_type_id") ?? "",
+    unit: fd.get("unit") ?? "",
+    start_date: fd.get("start_date") ?? "",
+    end_date: fd.get("end_date") ?? "",
+    start_time: fd.get("start_time") ?? "",
+    end_time: fd.get("end_time") ?? "",
+    reason: fd.get("reason") ?? "",
+  });
+  if (!parsed.success) return zodFieldErrors(parsed.error);
+  const v = parsed.data;
+
+  const supabase = await createClient();
+  const { error } = await supabase.from("on_duty_requests").insert({
+    user_id: me.id, // RLS also requires this to be the session user
+    duty_type_id: v.duty_type_id,
+    unit: v.unit,
+    start_date: v.start_date,
+    end_date: v.end_date,
+    start_time: v.start_time,
+    end_time: v.end_time,
+    reason: v.reason,
+  });
+  if (error) return fail(error.message);
+
+  const { data: t } = await supabase.from("on_duty_types").select("name").eq("id", v.duty_type_id).single();
+  await notifyRequestSubmitted("on_duty", me.id, `${t?.name ?? "On duty"}, ${onDutyWhen(v)}`);
+
+  revalidatePath("/me/requests");
+  return ok("On duty request sent for approval.");
+}
+
 export async function cancelRequest(_p: ActionState, fd: FormData): Promise<ActionState> {
   await requireUser();
-  const parsed = z.object({ kind: z.enum(["leave", "correction"]), id: z.uuid() }).safeParse({
+  const parsed = z.object({ kind: z.enum(["leave", "correction", "on_duty"]), id: z.uuid() }).safeParse({
     kind: fd.get("kind"),
     id: fd.get("id"),
   });

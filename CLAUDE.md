@@ -134,6 +134,15 @@ An employee attendance and leave web app for MENTORLIVE, a startup with 2 employ
 - A correction adds a missing/wrong check-in and/or check-out time (marked as a correction, never replacing the device record), then the day is recalculated, including Late.
 - One pending correction per date.
 
+### On duty (proposed 2 Dec 2026, pending owner confirmation)
+- Work away from the office (client visit, meeting, training, field work, other). Types are data (on_duty_types), not code.
+- Employee: Attendance > Request > On duty. Units: Days (date range, working days counted by the database) or Hours (one working day, from and to time). Reason required.
+- Approved by an admin like leave: no self-approval, owner can cancel while pending, escalates to the backup admin after the escalation window. Never touches the leave balance.
+- Dates: future dates, or past dates within the correction window (2 working days, same setting as corrections).
+- Cannot overlap another pending/approved on duty request or full-day leave; full on duty days cannot overlap any leave.
+- Approved full days: day status "On duty", counts as worked (reports and payroll), never late or early. Check-in is optional on those days.
+- Approved hours: count toward the required time (no double counting with checked-in time). If they cover the on-time cut-off, the cut-off moves to the end of the duty (no extra grace, same as a morning half-day).
+
 ## Approvals and escalation
 - HR admin approves all leave and corrections.
 - Backup founder admin approves if HR is unavailable.

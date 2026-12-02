@@ -1,3 +1,4 @@
+import { hm, onDutyAmount, onDutyWhen } from "../on-duty";
 import { describe, expect, it } from "vitest";
 import { countWorkingDays } from "../working-days";
 import { formatMinutes, workedMs } from "../attendance";
@@ -71,5 +72,27 @@ describe("lateDeduction (3 lates = half a day, per month)", () => {
     expect(lateDeduction(3, 3)).toEqual({ deductedDays: 0.5, untilNext: 3 });
     expect(lateDeduction(5, 3)).toEqual({ deductedDays: 0.5, untilNext: 1 });
     expect(lateDeduction(6, 3)).toEqual({ deductedDays: 1, untilNext: 3 });
+  });
+});
+
+describe("on duty helpers", () => {
+  it("formats times as 12-hour clock", () => {
+    expect(hm("09:30:00")).toBe("9:30 am");
+    expect(hm("12:05")).toBe("12:05 pm");
+    expect(hm("00:15")).toBe("12:15 am");
+    expect(hm(null)).toBe("—");
+  });
+  it("describes when", () => {
+    expect(onDutyWhen({ unit: "hours", start_date: "2026-12-03", end_date: "2026-12-03", start_time: "10:00:00", end_time: "13:30:00" })).toBe(
+      "3 Dec 2026, 10:00 am–1:30 pm",
+    );
+    expect(onDutyWhen({ unit: "days", start_date: "2026-12-03", end_date: "2026-12-03", start_time: null, end_time: null })).toBe("3 Dec 2026");
+    expect(onDutyWhen({ unit: "days", start_date: "2026-12-03", end_date: "2026-12-05", start_time: null, end_time: null })).toBe("3 Dec 2026 – 5 Dec 2026");
+  });
+  it("describes the amount", () => {
+    expect(onDutyAmount({ unit: "hours", days: null, minutes: 90 })).toBe("1h 30m");
+    expect(onDutyAmount({ unit: "hours", days: null, minutes: 120 })).toBe("2h");
+    expect(onDutyAmount({ unit: "days", days: 1, minutes: null })).toBe("1 day");
+    expect(onDutyAmount({ unit: "days", days: 2.0, minutes: null })).toBe("2 days");
   });
 });

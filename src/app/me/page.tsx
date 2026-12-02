@@ -9,9 +9,11 @@ import { DataTable, type Column } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/states";
 import { AttendanceBadge, StatusBadge } from "@/components/ui/status-badge";
 import { cardClass } from "@/components/ui/styles";
-import { IconAlert, IconCalendar, IconCheck, IconLeave } from "@/components/icons";
+import { IconAlert, IconBuilding, IconCalendar, IconCheck, IconLeave } from "@/components/icons";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { lateDeduction } from "@/lib/month-summary";
+import { hm } from "@/lib/on-duty";
+import { RequestMenu } from "./request-menu";
 import { PunchCard } from "./punch-card";
 
 export const metadata: Metadata = { title: "My attendance · MENTORLIVE Attendance" };
@@ -37,7 +39,10 @@ export default async function MyAttendance() {
   const since = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * 86400000).toISOString().slice(0, 10);
 
   const monthStart = `${today.slice(0, 7)}-01`;
-  const [{ data: s }, { data: holiday }, { data: days }, { data: leaveToday }, { data: monthDays }, { data: balances }] = await Promise.all([
+  // One round of parallel queries. The 30-day history always covers this month
+  // (a month starts at most 30 days ago), and today's punches are read by date,
+  // so nothing waits for another query.
+  const [{ data: s }, { data: holiday }, { data: days }, { data: leaveToday }, { data: dutyToday }, { data: ev }, { data: balances }] = await Promise.all([
     supabase
       .from("settings")
       .select("check_in_opens_at, late_after, lunch_end, required_work_minutes, geofence_radius_m, gps_max_accuracy_m, working_weekdays, lates_per_half_day_deduction, attendance_start_date")
@@ -57,29 +62,37 @@ export default async function MyAttendance() {
       .lte("start_date", today)
       .gte("end_date", today),
     supabase
-      .from("attendance_days")
-      .select("work_date, first_check_in_at, is_late")
+      .from("on_duty_requests")
+      .select("unit, start_time, end_time, on_duty_types(name)")
       .eq("user_id", user.id)
-      .gte("work_date", monthStart)
-      .lte("work_date", today),
+      .eq("status", "approved")
+      .lte("start_date", today)
+      .gte("end_date", today),
+    supabase
+      .from("attendance_events")
+      .select("event_type, occurred_at, attendance_days!inner(work_date)")
+      .eq("user_id", user.id)
+      .eq("attendance_days.work_date", today)
+      .order("occurred_at"),
     supabase.from("leave_balance_summary").select("remaining_days").eq("user_id", user.id).eq("leave_year", Number(today.slice(0, 4))),
   ]);
   if (!s) throw new Error("Settings not available");
 
   const all = (days ?? []) as Day[];
   const todayRow = all.find((d) => d.work_date === today);
-  let events: PunchEvent[] = [];
-  if (todayRow) {
-    const { data: ev } = await supabase
-      .from("attendance_events")
-      .select("event_type, occurred_at")
-      .eq("attendance_day_id", todayRow.id)
-      .order("occurred_at");
-    events = (ev ?? []).map((e) => ({ type: e.event_type as PunchEvent["type"], at: e.occurred_at as string }));
-  }
+  const events: PunchEvent[] = (ev ?? []).map((e) => ({ type: e.event_type as PunchEvent["type"], at: e.occurred_at as string }));
 
   const fullLeave = (leaveToday ?? []).some((l) => !l.is_half_day);
   const half = (leaveToday ?? []).find((l) => l.is_half_day)?.half_day_session as "morning" | "afternoon" | undefined;
+  type DutyToday = { unit: "days" | "hours"; start_time: string | null; end_time: string | null; on_duty_types: { name: string } | null };
+  const duties = (dutyToday ?? []) as unknown as DutyToday[];
+  const fullDuty = duties.find((d) => d.unit === "days");
+  const dutyHours = duties.filter((d) => d.unit === "hours");
+  const dutyNote = fullDuty
+    ? `On duty today (${fullDuty.on_duty_types?.name ?? "approved"}). Check-in is optional.`
+    : dutyHours.length
+      ? `On duty ${dutyHours.map((d) => `${hm(d.start_time)}–${hm(d.end_time)}`).join(", ")}. These hours count toward today.`
+      : null;
 
   const closedReason = holiday
     ? `Holiday: ${holiday.name}`
@@ -91,10 +104,8 @@ export default async function MyAttendance() {
 
   // My month: only days on or after the tracking start count.
   const trackedFrom = (s.attendance_start_date as string | null) ?? null;
-  const month = ((monthDays ?? []) as { work_date: string; first_check_in_at: string | null; is_late: boolean }[]).filter(
-    (d) => !trackedFrom || d.work_date >= trackedFrom,
-  );
-  const daysIn = month.filter((d) => d.first_check_in_at).length;
+  const month = all.filter((d) => d.work_date >= monthStart && d.work_date <= today && (!trackedFrom || d.work_date >= trackedFrom));
+  const daysIn = month.filter((d) => d.first_check_in_at || d.status === "on_duty").length;
   const lates = month.filter((d) => d.is_late).length;
   const per = Number(s.lates_per_half_day_deduction) || 3;
   const deduction = lateDeduction(lates, per);
@@ -136,7 +147,15 @@ export default async function MyAttendance() {
             {half ? <span>· Half-day leave ({half})</span> : null}
           </span>
         }
+        actions={<RequestMenu />}
       />
+
+      {dutyNote ? (
+        <p className="mb-4 flex items-start gap-2 rounded-lg bg-brand-soft/60 px-3 py-2.5 text-sm text-ink" role="status">
+          <IconBuilding className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+          {dutyNote}
+        </p>
+      ) : null}
 
       <PunchCard
         events={events}
@@ -161,7 +180,7 @@ export default async function MyAttendance() {
           ) : null}
         </h2>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <KpiCard label="Days checked in" value={daysIn} icon={<IconCheck className="h-5 w-5" />} tone="success" hint="This month" />
+          <KpiCard label="Days worked" value={daysIn} icon={<IconCheck className="h-5 w-5" />} tone="success" hint="This month, on duty included" />
           <KpiCard
             label="Late check-ins"
             value={lates}

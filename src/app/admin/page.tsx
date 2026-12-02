@@ -13,7 +13,8 @@ import { IconAlert, IconCalendar, IconCheck, IconClock, IconLeave, IconRefresh, 
 import { setAbsent } from "./actions";
 import { AbsentButton, AutoRefresh } from "./dashboard-client";
 import { AttendanceTable, type OverviewRow } from "./attendance-table";
-import { SplitChart, type DeptRow, type LateDay, type TrendDay } from "./overview-charts";
+import type { DeptRow, LateDay, TrendDay } from "./overview-charts";
+import { SplitChart } from "./split-chart";
 import { DepartmentChart, LateChart, TrendChart } from "./lazy-charts";
 import { C } from "./chart-colors";
 
@@ -81,7 +82,9 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   const expected = people.filter((p) => p.expected);
   const inNow = expected.filter((p) => p.status === "incomplete").length;
   const out = expected.filter((p) => p.status === "present" || p.status === "late").length;
-  const present = inNow + out;
+  // On duty (approved work away from the office) counts as present.
+  const onDuty = expected.filter((p) => p.status === "on_duty").length;
+  const present = inNow + out + onDuty;
   const onLeave = expected.filter((p) => p.status === "on_leave" || p.status === "half_day_leave").length;
   const absent = expected.filter((p) => p.status === "absent").length;
   const notIn = expected.filter((p) => p.status === "pending").length;
@@ -122,7 +125,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
         absent: 0,
         open: 0,
       };
-    const attended = r.status === "present" || r.status === "late" || r.status === "incomplete";
+    const attended = r.status === "present" || r.status === "late" || r.status === "incomplete" || r.status === "on_duty";
     if (attended) {
       if (r.is_late) d.late++;
       else d.onTime++;
@@ -146,7 +149,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   for (const p of expected) {
     const name = p.department ?? (p.account_type === "admin" ? "Administration" : "No department");
     const d = deptMap.get(name) ?? { name, present: 0, leave: 0, absent: 0, open: 0 };
-    if (p.status === "incomplete" || p.status === "present" || p.status === "late") d.present++;
+    if (p.status === "incomplete" || p.status === "present" || p.status === "late" || p.status === "on_duty") d.present++;
     else if (p.status === "on_leave" || p.status === "half_day_leave") d.leave++;
     else if (p.status === "absent") d.absent++;
     else d.open++;
@@ -203,7 +206,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
         </p>
       ) : (
         <section aria-label="Attendance figures" className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-          <KpiCard label="Present" value={present} icon={<IconUsers />} tone="brand" hint={`of ${expected.length} expected`} />
+          <KpiCard label="Present" value={present} icon={<IconUsers />} tone="brand" hint={`of ${expected.length} expected${onDuty ? ` · ${onDuty} on duty` : ""}`} />
           <KpiCard label="Checked in" value={inNow} icon={<IconClock />} tone="success" hint={isToday ? "Currently working" : "No check-out recorded"} />
           <KpiCard label="Checked out" value={out} icon={<IconCheck />} tone="success" hint="Day completed" />
           <KpiCard label="Late arrivals" value={late} icon={<IconAlert />} tone="warning" hint="Of those present" />

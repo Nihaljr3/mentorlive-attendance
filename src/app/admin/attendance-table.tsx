@@ -48,7 +48,7 @@ const STATUS_FILTERS = [
 function matches(r: OverviewRow, f: string): boolean {
   switch (f) {
     case "present":
-      return r.status === "incomplete" || r.status === "present" || r.status === "late";
+      return r.status === "incomplete" || r.status === "present" || r.status === "late" || r.status === "on_duty";
     case "in":
       return r.status === "incomplete";
     case "out":

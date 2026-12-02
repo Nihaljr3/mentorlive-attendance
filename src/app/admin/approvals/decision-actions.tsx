@@ -17,7 +17,7 @@ export function DecisionActions({
   summary,
 }: {
   action: FormAction;
-  kind: "leave" | "correction";
+  kind: "leave" | "correction" | "on_duty";
   id: string;
   person: string;
   summary: string;

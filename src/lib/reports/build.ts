@@ -130,18 +130,18 @@ export async function buildReport(f: Filters): Promise<Report> {
       if (f.report === "monthly") {
         const letter = (d: DayRow) =>
           d.status === "present" ? "P" : d.status === "late" ? "L" : d.status === "absent" ? "A" : d.status === "pending" ? "?"
-          : d.status === "incomplete" ? "I" : d.status === "on_leave" ? "LV" : d.status === "holiday" ? "H"
+          : d.status === "incomplete" ? "I" : d.status === "on_leave" ? "LV" : d.status === "on_duty" ? "OD" : d.status === "holiday" ? "H"
           : d.status === "weekly_off" ? "W" : d.status === "not_yet" ? "" : d.status;
         return {
           title,
           period: monthLabel(f.month),
           filterText: ft,
           fileName: `MENTORLIVE_Monthly_${f.month}.xlsx`,
-          notes: ["Grid letters: P present, L late, A absent, ? pending, I incomplete, LV leave, H holiday, W weekly off."],
+          notes: ["Grid letters: P present, L late, A absent, ? pending, I incomplete, LV leave, OD on duty, H holiday, W weekly off."],
           sheets: [
             {
               name: "Summary",
-              columns: ["Code", "Name", "Role", "Department", "Working days", "Present", "Late", "Left early", "Absent", "Pending", "Incomplete", "Leave days", "Hours"],
+              columns: ["Code", "Name", "Role", "Department", "Working days", "Present", "On duty", "Late", "Left early", "Absent", "Pending", "Incomplete", "Leave days", "Hours"],
               rows: people.map(({ p, days: ds }) => [
                 p.employee_code,
                 p.full_name,
@@ -149,6 +149,7 @@ export async function buildReport(f: Filters): Promise<Report> {
                 p.department,
                 count(ds, (d) => d.working_day),
                 count(ds, (d) => d.status === "present" || d.status === "late"),
+                count(ds, (d) => d.status === "on_duty"),
                 count(ds, (d) => d.is_late),
                 count(ds, (d) => d.is_early_departure),
                 count(ds, (d) => d.status === "absent"),
@@ -186,7 +187,7 @@ export async function buildReport(f: Filters): Promise<Report> {
         sheets: [
           {
             name: "Payroll",
-            columns: ["Code", "Name", "Role", "Department", "Working days", "Days worked", "Paid leave", "Unpaid leave", "Absent", "Lates", "Late deduction (days)", "To resolve", "Hours"],
+            columns: ["Code", "Name", "Role", "Department", "Working days", "Days worked", "Of which on duty", "Paid leave", "Unpaid leave", "Absent", "Lates", "Late deduction (days)", "To resolve", "Hours"],
             rows: people.map(({ p, days: ds }) => {
               const lates = count(ds, (d) => d.is_late);
               return [
@@ -195,7 +196,8 @@ export async function buildReport(f: Filters): Promise<Report> {
                 who(p),
                 p.department,
                 count(ds, (d) => d.working_day),
-                count(ds, (d) => d.status === "present" || d.status === "late"),
+                count(ds, (d) => d.status === "present" || d.status === "late" || d.status === "on_duty"),
+                count(ds, (d) => d.status === "on_duty"),
                 sum(ds, (d) => (d.leave_paid ? Number(d.leave_fraction ?? 0) : 0)),
                 sum(ds, (d) => (d.leave_paid === false ? Number(d.leave_fraction ?? 0) : 0)),
                 count(ds, (d) => d.status === "absent"),
