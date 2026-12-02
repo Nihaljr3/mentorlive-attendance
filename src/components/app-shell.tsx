@@ -56,7 +56,7 @@ export function AppShell({
 
   const personal: Item[] = [
     { href: "/me", label: "My attendance", short: "Attendance", icon: <IconClock /> },
-    { href: "/me/requests", label: "Leave & corrections", short: "Leave", icon: <IconLeave /> },
+    { href: "/me/requests", label: "Requests", short: "Requests", icon: <IconLeave /> },
   ];
   const groups: Group[] =
     variant === "admin"

@@ -17,8 +17,18 @@ async function signOutAndRedirect(request: NextRequest, notice?: string) {
 
 export async function POST(request: NextRequest) {
   // Only accept the logout button from this site.
+  // Compare hosts with the host the browser used (x-forwarded-host on Vercel):
+  // nextUrl.origin can name the deployment URL instead of the alias the
+  // person opened, which wrongly blocked logout on preview links.
   const origin = request.headers.get("origin");
-  if (origin && origin !== request.nextUrl.origin) {
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  let originHost: string | null = null;
+  try {
+    originHost = origin ? new URL(origin).host : null;
+  } catch {
+    originHost = "invalid";
+  }
+  if (originHost && originHost !== host) {
     return new NextResponse("Forbidden", { status: 403 });
   }
   return signOutAndRedirect(request, "logged-out");

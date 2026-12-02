@@ -28,6 +28,10 @@ async function person(id: string) {
   return data;
 }
 
+export type RequestKind = "leave" | "correction" | "on_duty";
+const KIND_WORD: Record<RequestKind, string> = { leave: "leave", correction: "correction", on_duty: "on duty" };
+const KIND_TITLE: Record<RequestKind, string> = { leave: "Leave", correction: "Correction", on_duty: "On duty" };
+
 const emails = (ps: Person[]) => ps.map((p) => p.contact_email).filter((e): e is string => Boolean(e));
 
 /** Setup link (new employee or password reset). Returns true if sent. */
@@ -53,22 +57,22 @@ export async function notifySetupLink(userId: string, code: string, url: string,
   });
 }
 
-/** A new leave/correction request: to HR admin; to backup admin if HR is the requester. */
-export async function notifyRequestSubmitted(kind: "leave" | "correction", requesterId: string, summary: string) {
+/** A new leave/correction/on duty request: to HR admin; to backup admin if HR is the requester. */
+export async function notifyRequestSubmitted(kind: RequestKind, requesterId: string, summary: string) {
   const [requester, all] = await Promise.all([person(requesterId), admins()]);
   const others = all.filter((a) => a.id !== requesterId);
   const hr = others.filter((a) => a.role === "admin");
   const to = hr.length ? hr : others.filter((a) => a.role === "backup_admin");
   const { html, text } = renderEmail({
-    heading: kind === "leave" ? "New leave request" : "New correction request",
-    lines: [`${requester?.full_name ?? "An employee"} sent a ${kind} request: ${summary}.`, "Please approve or reject it."],
+    heading: `New ${KIND_WORD[kind]} request`,
+    lines: [`${requester?.full_name ?? "An employee"} sent ${kind === "on_duty" ? "an" : "a"} ${KIND_WORD[kind]} request: ${summary}.`, "Please approve or reject it."],
     button: { label: "Open approvals", url: `${appUrl()}/admin/approvals` },
   });
   return sendEmail({
     kind: `${kind}_submitted`,
     userId: to[0]?.id ?? null,
     to: emails(to),
-    subject: `${kind === "leave" ? "Leave" : "Correction"} request from ${requester?.full_name ?? "an employee"}`,
+    subject: `${KIND_TITLE[kind]} request from ${requester?.full_name ?? "an employee"}`,
     html,
     text,
   });
@@ -76,7 +80,7 @@ export async function notifyRequestSubmitted(kind: "leave" | "correction", reque
 
 /** Decision on a request: to the employee. */
 export async function notifyDecision(
-  kind: "leave" | "correction",
+  kind: RequestKind,
   userId: string,
   decision: "approved" | "rejected",
   summary: string,
@@ -85,15 +89,15 @@ export async function notifyDecision(
   const p = await person(userId);
   const word = decision === "approved" ? "approved" : "rejected";
   const { html, text } = renderEmail({
-    heading: `Your ${kind} request was ${word}`,
-    lines: [`Hello ${p?.full_name ?? ""},`, `Your ${kind} request (${summary}) was ${word}.`, ...(note ? [`Note: ${note}`] : [])],
-    button: { label: "View my requests", url: `${appUrl()}/me/requests` },
+    heading: `Your ${KIND_WORD[kind]} request was ${word}`,
+    lines: [`Hello ${p?.full_name ?? ""},`, `Your ${KIND_WORD[kind]} request (${summary}) was ${word}.`, ...(note ? [`Note: ${note}`] : [])],
+    button: { label: "View my requests", url: `${appUrl()}/me/requests${kind === "leave" ? "" : `?tab=${kind === "on_duty" ? "on-duty" : "correction"}`}` },
   });
   return sendEmail({
     kind: `${kind}_${decision}`,
     userId,
     to: p?.contact_email ? [p.contact_email] : [],
-    subject: `${kind === "leave" ? "Leave" : "Correction"} request ${word}`,
+    subject: `${KIND_TITLE[kind]} request ${word}`,
     html,
     text,
   });
@@ -134,7 +138,7 @@ export async function notifyMissingCheckout(p: { user_id: string; full_name: str
       "You checked in today but did not check out, so today shows as Incomplete.",
       "Please send a correction with the time you left, within 2 working days.",
     ],
-    button: { label: "Request a correction", url: `${appUrl()}/me/requests#correction` },
+    button: { label: "Request a correction", url: `${appUrl()}/me/requests?tab=correction` },
   });
   return sendEmail({
     kind: "missing_checkout",

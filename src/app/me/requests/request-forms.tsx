@@ -165,7 +165,125 @@ export function CorrectionForm({ action, today, minDate }: { action: FormAction;
   );
 }
 
-export function CancelButton({ action, kind, id }: { action: FormAction; kind: "leave" | "correction"; id: string }) {
+export function OnDutyForm({
+  action,
+  types,
+  minDate,
+  weekdays,
+  holidays,
+}: {
+  action: FormAction;
+  types: { id: string; name: string }[];
+  minDate: string;
+  weekdays: number[];
+  holidays: string[];
+}) {
+  const [unit, setUnit] = useState<"days" | "hours">("days");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const holidaySet = useMemo(() => new Set(holidays), [holidays]);
+
+  // Estimate shown while typing. The database works out the real figure when you submit.
+  let estimate: string;
+  if (unit === "days") {
+    const n = start ? countWorkingDays(start, end || start, weekdays, holidaySet) : null;
+    estimate =
+      n === null
+        ? "Choose the dates to see how many working days this covers."
+        : n === 0
+          ? "These dates have no working days (weekly off or holidays)."
+          : `About ${n} working day${n === 1 ? "" : "s"}. On duty does not use your leave balance.`;
+  } else {
+    const mins = from && to && to > from ? (Number(to.slice(0, 2)) * 60 + Number(to.slice(3))) - (Number(from.slice(0, 2)) * 60 + Number(from.slice(3))) : null;
+    estimate =
+      mins === null
+        ? "Choose the date and times. The hours count toward your working time that day."
+        : `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ""} on duty. These hours count toward your working time that day.`;
+  }
+
+  return (
+    <ActionForm action={action} resetOnSuccess className="space-y-6">
+      <ResetOnSuccess
+        onReset={() => {
+          setUnit("days");
+          setStart("");
+          setEnd("");
+          setFrom("");
+          setTo("");
+        }}
+      />
+      <FormSection title="On duty details">
+        <SelectField
+          name="duty_type_id"
+          label="On duty type"
+          required
+          defaultValue=""
+          options={[{ value: "", label: "Choose a type…" }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
+        />
+        <fieldset className="min-w-0">
+          <legend className={labelClass}>
+            Units<span className="text-ink-muted"> *</span>
+          </legend>
+          <div className="mt-1 grid grid-cols-2 gap-1 rounded-lg border border-line bg-canvas p-1" role="radiogroup">
+            {(["days", "hours"] as const).map((u) => (
+              <label
+                key={u}
+                className={`flex h-9 cursor-pointer items-center justify-center rounded-md text-sm font-medium transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand ${
+                  unit === u ? "bg-surface text-brand shadow-sm" : "text-ink-muted hover:text-ink"
+                }`}
+              >
+                <input type="radio" name="unit" value={u} checked={unit === u} onChange={() => setUnit(u)} className="sr-only" />
+                {u === "days" ? "Days" : "Hours"}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <Field
+          name="start_date"
+          label={unit === "hours" ? "Date" : "Start date"}
+          type="date"
+          required
+          min={minDate}
+          onChange={(e) => setStart(e.target.value)}
+        />
+        {unit === "days" ? (
+          <Field
+            name="end_date"
+            label="End date"
+            type="date"
+            min={start || minDate}
+            onChange={(e) => setEnd(e.target.value)}
+            help="Leave empty for a single day."
+          />
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <Field name="start_time" label="From" type="time" required onChange={(e) => setFrom(e.target.value)} />
+            <Field name="end_time" label="To" type="time" required min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+          </div>
+        )}
+        <div className="flex items-start gap-2 rounded-lg bg-brand-soft/60 px-3 py-2.5 text-sm text-ink sm:col-span-2" aria-live="polite">
+          <IconInfo className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+          <p>{estimate}</p>
+        </div>
+        <TextareaField
+          name="reason"
+          label="Reason"
+          required
+          maxLength={1000}
+          className="sm:col-span-2"
+          placeholder="For example: meeting with the client at their office in Calicut."
+        />
+      </FormSection>
+      <div className="border-t border-line pt-5">
+        <SubmitButton pendingText="Sending…">Submit on duty request</SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function CancelButton({ action, kind, id }: { action: FormAction; kind: "leave" | "correction" | "on_duty"; id: string }) {
   return (
     <ActionForm
       action={action}

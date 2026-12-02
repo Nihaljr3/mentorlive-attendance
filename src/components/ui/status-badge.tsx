@@ -34,7 +34,7 @@ export function AttendanceBadge({ status, today = false }: { status: string | nu
         ? "warning"
         : status === "absent"
           ? "danger"
-          : status === "on_leave" || status === "half_day_leave"
+          : status === "on_leave" || status === "half_day_leave" || status === "on_duty"
             ? "info"
             : "neutral";
   return <StatusBadge tone={tone}>{STATUS_LABEL[status as DayStatus] ?? (status === "not_yet" ? "Not yet" : status)}</StatusBadge>;

@@ -11,13 +11,14 @@ import { EmptyState } from "@/components/ui/states";
 import { RequestBadge, StatusBadge } from "@/components/ui/status-badge";
 import { cardClass } from "@/components/ui/styles";
 import { IconApprovals, IconCheck, IconFile } from "@/components/icons";
+import { onDutyAmount, onDutyWhen } from "@/lib/on-duty";
 import { decideRequest } from "./actions";
 import { DecisionActions } from "./decision-actions";
 
 export const metadata: Metadata = { title: "Approvals · MENTORLIVE Attendance" };
 
 type Pending = {
-  kind: "leave" | "correction";
+  kind: "leave" | "correction" | "on_duty";
   id: string;
   user_id: string;
   employee_code: string;
@@ -37,11 +38,22 @@ type Pending = {
   requested_check_out_at: string | null;
   reason: string;
   document_path: string | null;
+  duty_type: string | null;
+  duty_unit: "days" | "hours" | null;
+  duty_start_time: string | null;
+  duty_end_time: string | null;
+  duty_minutes: number | null;
 };
+
+const KIND_LABEL = { leave: "Leave request", correction: "Attendance correction", on_duty: "On duty" } as const;
+
+function dutyOf(i: Pending) {
+  return { unit: i.duty_unit ?? "days", start_date: i.start_date, end_date: i.end_date, start_time: i.duty_start_time, end_time: i.duty_end_time, days: i.days, minutes: i.duty_minutes };
+}
 
 type Decided = {
   id: string;
-  kind: "Leave" | "Correction";
+  kind: "Leave" | "Correction" | "On duty";
   person: { full_name: string; employee_code: string };
   detail: string;
   status: string;
@@ -61,7 +73,7 @@ function leaveWhen(i: { is_half_day: boolean | null; half_day_session: string | 
 export default async function ApprovalsPage() {
   const me = await requireAdmin();
   const supabase = await createClient();
-  const [{ data, error }, { data: s }, { data: recentLeave }, { data: recentCorr }] = await Promise.all([
+  const [{ data, error }, { data: s }, { data: recentLeave }, { data: recentCorr }, { data: recentDuty }] = await Promise.all([
     supabase.rpc("admin_pending_requests"),
     supabase.from("settings").select("escalation_after_working_days").single(),
     supabase
@@ -76,6 +88,14 @@ export default async function ApprovalsPage() {
       .from("correction_requests")
       .select(
         "id, status, work_date, requested_check_in_at, requested_check_out_at, decided_at, decision_note, person:profiles!correction_requests_user_id_fkey(full_name, employee_code), decider:profiles!correction_requests_decided_by_fkey(full_name)",
+      )
+      .in("status", ["approved", "rejected"])
+      .order("decided_at", { ascending: false })
+      .limit(15),
+    supabase
+      .from("on_duty_requests")
+      .select(
+        "id, status, unit, start_date, end_date, start_time, end_time, days, minutes, decided_at, decision_note, person:profiles!on_duty_requests_user_id_fkey(full_name, employee_code), decider:profiles!on_duty_requests_decided_by_fkey(full_name), on_duty_types(name)",
       )
       .in("status", ["approved", "rejected"])
       .order("decided_at", { ascending: false })
@@ -108,6 +128,11 @@ export default async function ApprovalsPage() {
     decided_at: string; decision_note: string | null;
     person: { full_name: string; employee_code: string }; decider: { full_name: string } | null;
   };
+  type DutyRow = {
+    id: string; status: string; unit: "days" | "hours"; start_date: string; end_date: string; start_time: string | null; end_time: string | null;
+    days: number | null; minutes: number | null; decided_at: string; decision_note: string | null;
+    person: { full_name: string; employee_code: string }; decider: { full_name: string } | null; on_duty_types: { name: string };
+  };
 
   const decided: Decided[] = [
     ...((recentLeave ?? []) as unknown as LeaveRow[]).map((r): Decided => ({
@@ -125,6 +150,16 @@ export default async function ApprovalsPage() {
       kind: "Correction",
       person: r.person,
       detail: `${formatDate(r.work_date)}${r.requested_check_in_at ? ` · in ${formatTimeIst(r.requested_check_in_at)}` : ""}${r.requested_check_out_at ? ` · out ${formatTimeIst(r.requested_check_out_at)}` : ""}`,
+      status: r.status,
+      decidedAt: r.decided_at,
+      reviewer: r.decider?.full_name ?? "—",
+      note: r.decision_note,
+    })),
+    ...((recentDuty ?? []) as unknown as DutyRow[]).map((r): Decided => ({
+      id: r.id,
+      kind: "On duty",
+      person: r.person,
+      detail: `${r.on_duty_types.name} · ${onDutyWhen(r)}`,
       status: r.status,
       decidedAt: r.decided_at,
       reviewer: r.decider?.full_name ?? "—",
@@ -160,7 +195,7 @@ export default async function ApprovalsPage() {
     <div>
       <PageHeader
         title="Approvals"
-        description={`Leave and attendance corrections. Requests waiting more than ${limit} working days are flagged for the backup admin. You cannot decide your own requests.`}
+        description={`Leave, on duty and attendance corrections. Requests waiting more than ${limit} working days are flagged for the backup admin. You cannot decide your own requests.`}
       />
 
       <section aria-labelledby="pending-heading" className="mb-8">
@@ -177,7 +212,9 @@ export default async function ApprovalsPage() {
               const summary =
                 i.kind === "leave"
                   ? `${i.leave_type}: ${leaveWhen(i)} (${Number(i.days)} day${Number(i.days) === 1 ? "" : "s"})`
-                  : `Correction for ${formatDate(i.work_date)}${i.requested_check_in_at ? `, check-in ${formatTimeIst(i.requested_check_in_at)}` : ""}${i.requested_check_out_at ? `, check-out ${formatTimeIst(i.requested_check_out_at)}` : ""}`;
+                  : i.kind === "on_duty"
+                    ? `On duty (${i.duty_type}): ${onDutyWhen(dutyOf(i))} (${onDutyAmount(dutyOf(i))})`
+                    : `Correction for ${formatDate(i.work_date)}${i.requested_check_in_at ? `, check-in ${formatTimeIst(i.requested_check_in_at)}` : ""}${i.requested_check_out_at ? `, check-out ${formatTimeIst(i.requested_check_out_at)}` : ""}`;
               return (
                 <li key={i.id} className={`${cardClass} overflow-hidden border-l-4 ${i.overdue ? "border-l-coral" : "border-l-warning"}`}>
                   <div className="p-4 sm:p-5">
@@ -195,7 +232,7 @@ export default async function ApprovalsPage() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <StatusBadge tone="info">{i.kind === "leave" ? "Leave request" : "Attendance correction"}</StatusBadge>
+                        <StatusBadge tone="info">{KIND_LABEL[i.kind]}</StatusBadge>
                         <StatusBadge tone="warning">Pending</StatusBadge>
                         {i.overdue ? <StatusBadge tone="danger">Escalated</StatusBadge> : null}
                       </div>
@@ -203,17 +240,21 @@ export default async function ApprovalsPage() {
 
                     <dl className="mt-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
                       <div>
-                        <dt className="text-xs text-ink-muted">{i.kind === "leave" ? "Leave" : "Date and times"}</dt>
+                        <dt className="text-xs text-ink-muted">{i.kind === "leave" ? "Leave" : i.kind === "on_duty" ? "On duty" : "Date and times"}</dt>
                         <dd className="mt-0.5 font-medium text-ink">
                           {i.kind === "leave"
                             ? `${i.leave_type}: ${leaveWhen(i)}`
-                            : `${formatDate(i.work_date)}${i.requested_check_in_at ? ` · in ${formatTimeIst(i.requested_check_in_at)}` : ""}${i.requested_check_out_at ? ` · out ${formatTimeIst(i.requested_check_out_at)}` : ""}`}
+                            : i.kind === "on_duty"
+                              ? `${i.duty_type}: ${onDutyWhen(dutyOf(i))}`
+                              : `${formatDate(i.work_date)}${i.requested_check_in_at ? ` · in ${formatTimeIst(i.requested_check_in_at)}` : ""}${i.requested_check_out_at ? ` · out ${formatTimeIst(i.requested_check_out_at)}` : ""}`}
                         </dd>
                         {i.kind === "leave" ? (
                           <dd className="text-xs text-ink-muted">
                             {Number(i.days)} day{Number(i.days) === 1 ? "" : "s"} ·{" "}
                             {i.remaining !== null ? `${Number(i.remaining)} left of this type before this request` : "Unpaid: does not use the balance"}
                           </dd>
+                        ) : i.kind === "on_duty" ? (
+                          <dd className="text-xs text-ink-muted">{onDutyAmount(dutyOf(i))} · Counts as working time, not leave</dd>
                         ) : null}
                       </div>
                       <div>
@@ -253,7 +294,7 @@ export default async function ApprovalsPage() {
           </ul>
         ) : (
           <div className={cardClass}>
-            <EmptyState icon={<IconApprovals />} title="All caught up" description="No leave or correction requests are waiting for a decision." />
+            <EmptyState icon={<IconApprovals />} title="All caught up" description="No leave, on duty or correction requests are waiting for a decision." />
           </div>
         )}
       </section>

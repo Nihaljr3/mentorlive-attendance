@@ -9,7 +9,8 @@ export type DayStatus =
   | "on_leave"
   | "half_day_leave"
   | "holiday"
-  | "weekly_off";
+  | "weekly_off"
+  | "on_duty";
 
 export const STATUS_LABEL: Record<DayStatus, string> = {
   pending: "Pending",
@@ -21,6 +22,7 @@ export const STATUS_LABEL: Record<DayStatus, string> = {
   half_day_leave: "Half-day leave",
   holiday: "Holiday",
   weekly_off: "Weekly off",
+  on_duty: "On duty",
 };
 
 /** 445 -> "7h 25m" */

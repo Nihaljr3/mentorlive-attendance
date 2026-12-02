@@ -7,9 +7,10 @@ import { createClient } from "@/lib/supabase/server";
 import { fail, formToObject, ok, type ActionState } from "@/lib/forms";
 import { formatDate } from "@/lib/dates";
 import { notifyDecision } from "@/lib/email/notify";
+import { onDutyWhen } from "@/lib/on-duty";
 
 const schema = z.object({
-  kind: z.enum(["leave", "correction"]),
+  kind: z.enum(["leave", "correction", "on_duty"]),
   id: z.uuid(),
   decision: z.enum(["approved", "rejected"]),
   note: z
@@ -20,7 +21,7 @@ const schema = z.object({
 });
 
 // Approve or reject. The database takes the decider from the session, blocks deciding
-// your own request, and applies the effects (On leave days / corrected times).
+// your own request, and applies the effects (On leave / On duty days, corrected times).
 export async function decideRequest(_p: ActionState, fd: FormData): Promise<ActionState> {
   await requireAdmin();
   const parsed = schema.safeParse(formToObject(fd));
@@ -29,7 +30,7 @@ export async function decideRequest(_p: ActionState, fd: FormData): Promise<Acti
   if (decision === "rejected" && !note) return fail("Add a note explaining why it was rejected.");
 
   const supabase = await createClient();
-  const table = kind === "leave" ? "leave_requests" : "correction_requests";
+  const table = kind === "leave" ? "leave_requests" : kind === "on_duty" ? "on_duty_requests" : "correction_requests";
   const { data, error } = await supabase
     .from(table)
     .update({ status: decision, decision_note: note })
@@ -47,10 +48,13 @@ export async function decideRequest(_p: ActionState, fd: FormData): Promise<Acti
         : r.start_date === r.end_date
           ? formatDate(r.start_date as string)
           : `${formatDate(r.start_date as string)} – ${formatDate(r.end_date as string)}`
-      : formatDate(r.work_date as string);
+      : kind === "on_duty"
+        ? onDutyWhen(r as unknown as Parameters<typeof onDutyWhen>[0])
+        : formatDate(r.work_date as string);
   await notifyDecision(kind, r.user_id as string, decision, summary, note);
 
   revalidatePath("/admin/approvals");
   revalidatePath("/admin");
+  revalidatePath("/admin/reports");
   return ok(decision === "approved" ? "Approved." : "Rejected.");
 }

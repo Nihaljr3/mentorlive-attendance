@@ -11,7 +11,7 @@ export const REPORTS = [
 ] as const;
 export type ReportKey = (typeof REPORTS)[number]["key"];
 
-export const ATTENDANCE_STATUSES = ["present", "late", "absent", "pending", "incomplete", "on_leave"] as const;
+export const ATTENDANCE_STATUSES = ["present", "late", "absent", "pending", "incomplete", "on_leave", "on_duty"] as const;
 export const LEAVE_STATUSES = ["pending", "approved", "rejected", "cancelled"] as const;
 
 const ymd = /^\d{4}-\d{2}-\d{2}$/;

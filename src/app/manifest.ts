@@ -16,7 +16,7 @@ export default function manifest(): MetadataRoute.Manifest {
     // Long-press the app icon (Android) for these. Check-in still needs the server and GPS.
     shortcuts: [
       { name: "Check in / out", short_name: "Check in", url: "/me", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
-      { name: "Leave & corrections", short_name: "Leave", url: "/me/requests", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
+      { name: "Requests", short_name: "Requests", url: "/me/requests", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
     ],
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
