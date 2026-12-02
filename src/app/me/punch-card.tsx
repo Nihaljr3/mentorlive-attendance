@@ -273,7 +273,7 @@ export function PunchCard(p: Props) {
           <li>You must be within {p.radiusM} m of the office. The server checks this, not your phone.</li>
           <li>Your location is read only when you tap the button, and only admins can see it.</li>
           <li>Use your phone with Location on. Laptops and PCs have no GPS.</li>
-          <li>Forgot to check out? Send a correction under Leave &amp; corrections within 2 working days.</li>
+          <li>Forgot to check out? Use Request &gt; Attendance correction within 2 working days.</li>
         </ul>
       </aside>
     </div>
